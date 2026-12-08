@@ -1,0 +1,66 @@
+{
+  "countryCode": "GLOBAL",
+  "countryName": "Global Wallets & International",
+  "defaultCurrency": "USD",
+  "noisePatterns": [
+    "verification code",
+    "security code",
+    "one-time password",
+    "sign-in"
+  ],
+  "declinePatterns": [
+    "declined",
+    "was declined",
+    "insufficient funds",
+    "payment failed"
+  ],
+  "reversalPatterns": [
+    "refunded",
+    "refund from",
+    "reversed",
+    "reversal",
+    "voided"
+  ],
+  "cardPaymentPatterns": [
+    "credit card payment received"
+  ],
+  "transferOutPatterns": [
+    "you sent",
+    "transfer sent to"
+  ],
+  "incomePatterns": [
+    "you received",
+    "money added",
+    "direct deposit"
+  ],
+  "expensePatterns": [
+    "paid",
+    "purchase at",
+    "spent",
+    "charged",
+    "pagaste con"
+  ],
+  "institutions": [
+    {
+      "institutionKey": "google_wallet",
+      "displayName": "Google Wallet",
+      "knownPackages": [
+        "com.google.android.apps.walletnfcrel",
+        "com.google.android.gms"
+      ],
+      "textSignatures": [
+        "google wallet",
+        "gpay",
+        "google pay",
+        "visa •",
+        "mastercard •"
+      ],
+      "merchantPatterns": [
+        "(?i)(?:en|at)\\s+([A-Za-z0-9ÁÉÍÓÚÑáéíóúñ*._&/\\-\\s]{2,45}?)(?:\\s+con\\s+(?:visa|mastercard|amex)|\\s+with\\s+(?:visa|mastercard|amex)|\\.|$)"
+      ],
+      "accountDigitsPatterns": [
+        "(?i)(?:visa|mastercard|amex|tarjeta|card)?\\s*[•*xX]{2,4}\\s*(\\d{3,4})\\b"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,135 @@
+package com.camilo.wallet.domain.repository
+
+import com.camilo.wallet.core.money.CurrencyCode
+import com.camilo.wallet.domain.model.Account
+import com.camilo.wallet.domain.model.AutoContributionRule
+import com.camilo.wallet.domain.model.Category
+import com.camilo.wallet.domain.model.DiscoveredSubAccountSuggestion
+import com.camilo.wallet.domain.model.ExchangeRateQuote
+import com.camilo.wallet.domain.model.FinancialInstitution
+import com.camilo.wallet.domain.model.LedgerTransaction
+import com.camilo.wallet.domain.model.MerchantMemoryRule
+import com.camilo.wallet.domain.model.MonitoredAppConfig
+import com.camilo.wallet.domain.model.NotificationRecord
+import com.camilo.wallet.domain.nlp.CountryRulePack
+import kotlinx.coroutines.flow.Flow
+
+interface WalletLedgerRepository {
+    fun observeInstitutions(): Flow<List<FinancialInstitution>>
+    fun observeAccounts(): Flow<List<Account>>
+    fun observeSubAccountSuggestions(): Flow<List<DiscoveredSubAccountSuggestion>>
+    fun observeCategories(): Flow<List<Category>>
+    fun observeTransactions(): Flow<List<LedgerTransaction>>
+    fun observeNotifications(): Flow<List<NotificationRecord>>
+    fun observePendingReviewNotifications(): Flow<List<NotificationRecord>>
+    fun observeMonitoredApps(): Flow<List<MonitoredAppConfig>>
+    fun observeAutoContributionRules(): Flow<List<AutoContributionRule>>
+
+    suspend fun getInstitutionsSnapshot(): List<FinancialInstitution>
+    suspend fun getAccountsSnapshot(): List<Account>
+    suspend fun getSubAccountSuggestionsSnapshot(): List<DiscoveredSubAccountSuggestion>
+    suspend fun getCategoriesSnapshot(): List<Category>
+    suspend fun getTransactionsSnapshot(): List<LedgerTransaction>
+    suspend fun getNotificationsSnapshot(): List<NotificationRecord>
+    suspend fun getMonitoredAppsSnapshot(): List<MonitoredAppConfig>
+    suspend fun getAutoContributionRulesSnapshot(): List<AutoContributionRule>
+    suspend fun getMerchantRulesSnapshot(): List<MerchantMemoryRule>
+    suspend fun getNaiveBayesTokenCountsSnapshot(): Map<String, Map<String, Int>>
+    suspend fun getActiveRulePacks(): List<CountryRulePack>
+
+    suspend fun upsertInstitution(institution: FinancialInstitution)
+    suspend fun upsertAccount(account: Account)
+    suspend fun upsertSubAccountSuggestion(suggestion: DiscoveredSubAccountSuggestion)
+    suspend fun upsertTransaction(transaction: LedgerTransaction)
+    suspend fun deleteTransaction(transactionId: String)
+    suspend fun upsertNotification(record: NotificationRecord)
+    suspend fun upsertMonitoredApp(config: MonitoredAppConfig)
+    suspend fun upsertAutoContributionRule(rule: AutoContributionRule)
+    suspend fun deleteAutoContributionRule(ruleId: String)
+
+    suspend fun trainMerchantAndTokens(
+        normalizedMerchant: String,
+        categoryId: String,
+        preferredAccountId: String?,
+        tokens: List<String>
+    )
+
+    suspend fun reassignTransactionsByDigits(
+        institutionId: String,
+        globalAccountId: String,
+        extractedDigits: String,
+        newSubAccountId: String
+    )
+
+    suspend fun ensureSeeded()
+}
+
+enum class AppThemePreference {
+    SYSTEM,
+    LIGHT,
+    DARK
+}
+
+interface SettingsRepository {
+    fun observeBaseCurrency(): Flow<CurrencyCode>
+    fun observeOfflineFxOnly(): Flow<Boolean>
+    fun observeThemePreference(): Flow<AppThemePreference>
+    fun observeAllowAllFinancialNotificationsInSimulator(): Flow<Boolean>
+
+    suspend fun getBaseCurrency(): CurrencyCode
+    suspend fun setBaseCurrency(currency: CurrencyCode)
+    suspend fun isOfflineFxOnly(): Boolean
+    suspend fun setOfflineFxOnly(offlineOnly: Boolean)
+    suspend fun setThemePreference(preference: AppThemePreference)
+}
+
+interface ExchangeRateRepository {
+    fun observeCachedRates(): Flow<List<ExchangeRateQuote>>
+
+    /**
+     * Resolves 1 [from] = X [to] for [dateIso] (YYYY-MM-DD).
+     * Uses local Room SQLite cache first, fetches public daily/historical JSON rate if online,
+     * and falls back to nearest cached date or built-in reference rate if offline.
+     */
+    suspend fun getRate(
+        from: CurrencyCode,
+        to: CurrencyCode,
+        dateIso: String
+    ): Double
+
+    fun getCachedOrFallbackRateSync(
+        from: CurrencyCode,
+        to: CurrencyCode,
+        dateIso: String,
+        cachedQuotes: List<ExchangeRateQuote>
+    ): Double
+
+    suspend fun refreshRatesForCurrency(
+        base: CurrencyCode,
+        dateIso: String = "latest"
+    ): Result<Int>
+
+    suspend fun saveManualRate(
+        base: CurrencyCode,
+        target: CurrencyCode,
+        dateIso: String,
+        rate: Double
+    )
+}
+
+data class InstalledAppInfo(
+    val packageName: String,
+    val displayName: String,
+    val isLikelyFinancialOrSms: Boolean
+)
+
+interface InstalledAppsProvider {
+    suspend fun getInstalledApps(): List<InstalledAppInfo>
+    fun isNotificationListenerEnabled(): Boolean
+}
+
+interface LedgerBackupService {
+    suspend fun exportFullBackupJson(): String
+    suspend fun importFullBackupJson(jsonPayload: String): Result<Int>
+    suspend fun exportTransactionsCsv(): String
+}

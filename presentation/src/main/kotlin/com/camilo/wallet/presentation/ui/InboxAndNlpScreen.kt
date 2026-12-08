@@ -1,0 +1,540 @@
+package com.camilo.wallet.presentation.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.camilo.wallet.core.money.CurrencyCode
+import com.camilo.wallet.core.money.Money
+import com.camilo.wallet.domain.model.NotificationProcessingStatus
+import com.camilo.wallet.domain.model.NotificationRecord
+import com.camilo.wallet.domain.model.ParsedNotificationIntent
+import com.camilo.wallet.domain.model.TransactionType
+import com.camilo.wallet.presentation.WalletAction
+import com.camilo.wallet.presentation.WalletUiState
+
+private enum class NlpSectionTab(val label: String) {
+    REVIEW_INBOX("Revisión"),
+    SIMULATOR("Simulador NLP"),
+    NOTIFICATION_BANK("Banco Local")
+}
+
+private data class SimulatorPreset(
+    val label: String,
+    val packageName: String,
+    val appName: String,
+    val title: String,
+    val body: String
+)
+
+private val BUILT_IN_PRESETS = listOf(
+    SimulatorPreset(
+        label = "Nómina $4M (Dispara Auto-Ahorro)",
+        packageName = "com.todo1.mobile",
+        appName = "Bancolombia",
+        title = "Bancolombia",
+        body = "Bancolombia le informa un pago de nomina por $4.000.000,00 en su cuenta *5511"
+    ),
+    SimulatorPreset(
+        label = "Compra USD en Nu",
+        packageName = "com.nu.production",
+        appName = "Nu Colombia",
+        title = "Compra aprobada",
+        body = "Compra aprobada por USD 19.99 en AMAZON.COM con tu tarjeta *4321"
+    ),
+    SimulatorPreset(
+        label = "Subcuenta nueva *9988",
+        packageName = "com.todo1.mobile",
+        appName = "Bancolombia",
+        title = "Bancolombia",
+        body = "Bancolombia le informa Compra por $84.500,00 en CREPES Y WAFFLES POBLADO T.Cred *9988"
+    ),
+    SimulatorPreset(
+        label = "Doble (Google Wallet *9988)",
+        packageName = "com.google.android.apps.walletnfcrel",
+        appName = "Google Wallet",
+        title = "CREPES Y WAFFLES",
+        body = "Pagaste $ 84.500 con Visa •••• 9988"
+    ),
+    SimulatorPreset(
+        label = "Reverso compra *9988",
+        packageName = "com.todo1.mobile",
+        appName = "Bancolombia",
+        title = "Bancolombia",
+        body = "Bancolombia le informa Reverso de compra por $84.500,00 en CREPES Y WAFFLES T.Cred *9988"
+    ),
+    SimulatorPreset(
+        label = "Transferencia → Nequi",
+        packageName = "com.todo1.mobile",
+        appName = "Bancolombia",
+        title = "Bancolombia",
+        body = "Bancolombia: Transferencia exitosa por $150.000,00 a NEQUI desde cta *5511"
+    ),
+    SimulatorPreset(
+        label = "SMS Smishing (Bloqueado)",
+        packageName = "com.google.android.apps.messaging",
+        appName = "Mensajes SMS",
+        title = "899001",
+        body = "Bancolombia: Compra por $980.000 retenida. Cancela aqui https://bit.ly/bcol-seguridad"
+    )
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun InboxAndNlpScreen(
+    state: WalletUiState,
+    contentPadding: PaddingValues,
+    onAction: (WalletAction) -> Unit
+) {
+    var activeTab by rememberSaveable { mutableStateOf(NlpSectionTab.REVIEW_INBOX) }
+    val pendingList = state.dashboard?.pendingReviewNotifications.orEmpty()
+
+    var simPkg by rememberSaveable { mutableStateOf("com.todo1.mobile") }
+    var simAppName by rememberSaveable { mutableStateOf("Bancolombia") }
+    var simTitle by rememberSaveable { mutableStateOf("Bancolombia") }
+    var simBody by rememberSaveable {
+        mutableStateOf("Bancolombia le informa Compra por $45.900,00 en EXITO POBLADO T.Cred *1234")
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = contentPadding.calculateTopPadding() + 8.dp,
+            bottom = contentPadding.calculateBottomPadding() + 88.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item(key = "nlp_header") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Motor NLP Local y Bandeja",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NlpSectionTab.entries.forEach { tab ->
+                        val label = if (tab == NlpSectionTab.REVIEW_INBOX && pendingList.isNotEmpty()) {
+                            "${tab.label} (${pendingList.size})"
+                        } else {
+                            tab.label
+                        }
+                        FilterChip(
+                            selected = activeTab == tab,
+                            onClick = { activeTab = tab },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+            }
+        }
+
+        when (activeTab) {
+            NlpSectionTab.REVIEW_INBOX -> {
+                if (pendingList.isEmpty()) {
+                    item(key = "inbox_empty") {
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Text(
+                                    text = "Bandeja al día",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "No tienes notificaciones ambiguas pendientes. Ve a la pestaña 'Simulador NLP' para probar compras en USD, notificaciones dobles, reversos o subcuentas nuevas.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    items(items = pendingList, key = { it.id }) { draft ->
+                        PendingNotificationDraftCard(
+                            draft = draft,
+                            state = state,
+                            onAction = onAction
+                        )
+                    }
+                }
+            }
+
+            NlpSectionTab.SIMULATOR -> {
+                item(key = "simulator_card") {
+                    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Laboratorio / Simulador NLP en Vivo",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Toca una plantilla real o pega un mensaje de tu banco para ver cómo el motor NLP extrae moneda, convierte tasas, detecta subcuentas (*9988), fusiona duplicados y empata reversos.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                BUILT_IN_PRESETS.forEach { preset ->
+                                    AssistChip(
+                                        onClick = {
+                                            simPkg = preset.packageName
+                                            simAppName = preset.appName
+                                            simTitle = preset.title
+                                            simBody = preset.body
+                                        },
+                                        label = { Text(preset.label) }
+                                    )
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = simPkg,
+                                onValueChange = { simPkg = it },
+                                label = { Text("Package Name de la app origen") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = simTitle,
+                                onValueChange = { simTitle = it },
+                                label = { Text("Título de la notificación") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = simBody,
+                                onValueChange = { simBody = it },
+                                label = { Text("Texto de la notificación / SMS") },
+                                minLines = 3,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            Button(
+                                onClick = {
+                                    onAction(
+                                        WalletAction.SimulateNotification(
+                                            packageName = simPkg,
+                                            appDisplayName = simAppName,
+                                            title = simTitle,
+                                            body = simBody
+                                        )
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Procesar con Motor NLP On-Device")
+                            }
+                        }
+                    }
+                }
+            }
+
+            NlpSectionTab.NOTIFICATION_BANK -> {
+                item(key = "bank_intro") {
+                    Text(
+                        text = "Tu banco local de notificaciones capturadas (${state.allNotifications.size} registros):",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                items(
+                    items = state.allNotifications,
+                    key = { it.id }
+                ) { notif ->
+                    NotificationAuditCard(notif)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PendingNotificationDraftCard(
+    draft: NotificationRecord,
+    state: WalletUiState,
+    onAction: (WalletAction) -> Unit
+) {
+    val accounts = state.accounts
+    val categories = state.categories
+    val defaultAccount = accounts.firstOrNull { it.id == draft.suggestedAccountId }
+        ?: accounts.firstOrNull()
+    var selectedAccount by remember(draft.id, accounts) { mutableStateOf(defaultAccount) }
+    var acctMenu by remember { mutableStateOf(false) }
+
+    val initialType = when (draft.suggestedIntent) {
+        ParsedNotificationIntent.APPROVED_INCOME -> TransactionType.INCOME
+        ParsedNotificationIntent.TRANSFER_OUT,
+        ParsedNotificationIntent.CARD_PAYMENT -> TransactionType.TRANSFER
+        else -> TransactionType.EXPENSE
+    }
+    var selectedType by remember(draft.id) { mutableStateOf(initialType) }
+
+    val defaultDest = accounts.firstOrNull { it.id == draft.suggestedDestinationAccountId }
+        ?: accounts.firstOrNull { it.id != selectedAccount?.id }
+    var selectedDest by remember(draft.id, accounts) { mutableStateOf(defaultDest) }
+    var destMenu by remember { mutableStateOf(false) }
+
+    val defaultCategory = categories.firstOrNull { it.id == draft.suggestedCategoryId }
+        ?: categories.firstOrNull()
+    var selectedCategory by remember(draft.id, categories) { mutableStateOf(defaultCategory) }
+    var catMenu by remember { mutableStateOf(false) }
+
+    var merchantName by remember(draft.id) {
+        mutableStateOf(draft.extractedMerchant ?: "")
+    }
+
+    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${draft.appDisplayName} • ${draft.extractedMoney?.format(true) ?: "Monto?"}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Confianza ${(draft.confidence * 100).toInt()}%",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            Text(
+                text = "\"${draft.title}: ${draft.body}\"",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            // If this is an ambiguous Reversal with candidate transactions, show 1-tap reversal pairing!
+            if (draft.suggestedIntent == ParsedNotificationIntent.REVERSAL && draft.candidateReversalTxIds.isNotEmpty()) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Posibles compras originales para empatar reverso:",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        draft.candidateReversalTxIds.mapNotNull { id ->
+                            state.allTransactions.firstOrNull { it.id == id }
+                        }.forEach { candidateTx ->
+                            OutlinedButton(
+                                onClick = {
+                                    onAction(WalletAction.ApproveReversalPairing(draft.id, candidateTx.id))
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Empatar reverso con ${candidateTx.merchantName} (${candidateTx.dateIso})")
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(
+                    TransactionType.EXPENSE to "Gasto",
+                    TransactionType.INCOME to "Ingreso",
+                    TransactionType.TRANSFER to "Transferencia"
+                ).forEach { (t, lbl) ->
+                    FilterChip(
+                        selected = selectedType == t,
+                        onClick = { selectedType = t },
+                        label = { Text(lbl) }
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = merchantName,
+                onValueChange = { merchantName = it },
+                label = { Text("Comercio (se aprenderá)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.weight(1f)) {
+                    OutlinedButton(onClick = { acctMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text(selectedAccount?.name ?: "Cuenta", maxLines = 1)
+                    }
+                    DropdownMenu(expanded = acctMenu, onDismissRequest = { acctMenu = false }) {
+                        accounts.forEach { a ->
+                            DropdownMenuItem(
+                                text = { Text("${a.name} (${a.currency.name})") },
+                                onClick = { selectedAccount = a; acctMenu = false }
+                            )
+                        }
+                    }
+                }
+
+                if (selectedType == TransactionType.TRANSFER) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        OutlinedButton(onClick = { destMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                            Text("→ ${selectedDest?.name ?: "Destino"}", maxLines = 1)
+                        }
+                        DropdownMenu(expanded = destMenu, onDismissRequest = { destMenu = false }) {
+                            accounts.filter { it.id != selectedAccount?.id }.forEach { a ->
+                                DropdownMenuItem(
+                                    text = { Text(a.name) },
+                                    onClick = { selectedDest = a; destMenu = false }
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Column(modifier = Modifier.weight(1f)) {
+                        OutlinedButton(onClick = { catMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                            Text(selectedCategory?.name ?: "Categoría", maxLines = 1)
+                        }
+                        DropdownMenu(expanded = catMenu, onDismissRequest = { catMenu = false }) {
+                            categories.forEach { c ->
+                                DropdownMenuItem(
+                                    text = { Text(c.name) },
+                                    onClick = { selectedCategory = c; catMenu = false }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                TextButton(onClick = { onAction(WalletAction.DismissDraft(draft.id)) }) {
+                    Text("Descartar")
+                }
+                Button(
+                    enabled = selectedAccount != null && draft.extractedMoney != null,
+                    onClick = {
+                        val acct = selectedAccount ?: return@Button
+                        val money = draft.extractedMoney ?: Money(0L, CurrencyCode.COP)
+                        onAction(
+                            WalletAction.ApproveDraftAsTransaction(
+                                notificationId = draft.id,
+                                type = selectedType,
+                                originalMoney = money,
+                                accountId = acct.id,
+                                destinationAccountId = if (selectedType == TransactionType.TRANSFER) selectedDest?.id else null,
+                                categoryId = if (selectedType == TransactionType.TRANSFER) null else selectedCategory?.id,
+                                merchantName = merchantName
+                            )
+                        )
+                    }
+                ) {
+                    Text("Confirmar y Aprender")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotificationAuditCard(notif: NotificationRecord) {
+    val badgeColor = when (notif.processingStatus) {
+        NotificationProcessingStatus.AUTO_POSTED,
+        NotificationProcessingStatus.REVIEWED_CONFIRMED -> MaterialTheme.colorScheme.primary
+        NotificationProcessingStatus.MERGED_DUPLICATE,
+        NotificationProcessingStatus.AUTO_REVERSED -> MaterialTheme.colorScheme.tertiary
+        NotificationProcessingStatus.BLOCKED_SMISHING,
+        NotificationProcessingStatus.DECLINED_INFO -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = notif.appDisplayName,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Surface(
+                    color = badgeColor.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(6.dp)
+                ) {
+                    Text(
+                        text = notif.processingStatus.name,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = badgeColor,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "${notif.title}: ${notif.body}",
+                style = MaterialTheme.typography.bodySmall
+            )
+            if (notif.matchedRuleId != null) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Regla: ${notif.matchedRuleId} • ${notif.extractedMoney?.format(true).orEmpty()}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}

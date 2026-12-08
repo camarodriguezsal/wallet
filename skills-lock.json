@@ -1,0 +1,47 @@
+{
+  "skills": {
+    "android-clean-architecture": {
+      "commit": "4adeee6732a12d1540f49a4d50a38ce8c97f9a53",
+      "computedHash": "b5513d6cf5102d341e1aa93337752a4bcf4862d67cf4570dc1ae746df366c6ba",
+      "skillPath": "skills/android-clean-architecture/SKILL.md",
+      "source": "affaan-m/ECC",
+      "sourceType": "github"
+    },
+    "android-design-guidelines": {
+      "commit": "38dad6e1e3c7f0c430a87903b3237f52922e0f4c",
+      "computedHash": "b10041d988cacb70117240ab6493617cc77674fe13e005d9b3ffa111fa2216f4",
+      "skillPath": "skills/android/SKILL.md",
+      "source": "ehmo/platform-design-skills",
+      "sourceType": "github"
+    },
+    "android-jetpack-compose": {
+      "commit": "162b86b81857c0acca9fdccfcf499120e9c6d85c",
+      "computedHash": "ad4cec5dbd21c34b89994e0b578bb6d491efaca94e097d59af9d959feb64bf04",
+      "skillPath": "plugins/specialized/android/skills/jetpack-compose/SKILL.md",
+      "source": "TheBushidoCollective/han",
+      "sourceType": "github"
+    },
+    "android-testing": {
+      "commit": "2e7230da174d86e11918a4ceda6a91383c9a1d1f",
+      "computedHash": "0e24f21c7bdff3849384f02c68f955beef4c13df56d2f7d60f610808ae362997",
+      "skillPath": "android-testing/SKILL.md",
+      "source": "humanshell/android-skills",
+      "sourceType": "github"
+    },
+    "edge-to-edge": {
+      "commit": "3b5552aefa4cdf0fe5996a002ff4dea7f0e14fe9",
+      "computedHash": "954c391ab845f97ce160c04c3944d6c6da3c7ad0385970353b314ee2a3aabea2",
+      "skillPath": "system/edge-to-edge/SKILL.md",
+      "source": "android/skills",
+      "sourceType": "github"
+    },
+    "kotlin-coroutines-flows": {
+      "commit": "4adeee6732a12d1540f49a4d50a38ce8c97f9a53",
+      "computedHash": "d4a613f11c658c9505add74de43d1c720fa15742dfa81df8a54e12f9bed3f9fd",
+      "skillPath": "skills/kotlin-coroutines-flows/SKILL.md",
+      "source": "affaan-m/ECC",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

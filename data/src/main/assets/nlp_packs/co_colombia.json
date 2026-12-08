@@ -1,0 +1,199 @@
+{
+  "countryCode": "CO",
+  "countryName": "Colombia",
+  "defaultCurrency": "COP",
+  "noisePatterns": [
+    "clave dinamica",
+    "codigo de seguridad",
+    "codigo de verificacion",
+    "tu codigo es",
+    "otp",
+    "iniciaste sesion",
+    "ingreso exitoso a tu sucursal",
+    "intento de ingreso",
+    "extracto disponible",
+    "tu extracto ya esta listo",
+    "aprovecha hasta",
+    "solicita tu tarjeta",
+    "preaprobado",
+    "califica nuestra atencion"
+  ],
+  "declinePatterns": [
+    "compra rechazada",
+    "transaccion rechazada",
+    "pago rechazado",
+    "fue rechazada",
+    "fue declinada",
+    "compra declinada",
+    "fondos insuficientes",
+    "saldo insuficiente",
+    "cupo insuficiente",
+    "no fue aprobada",
+    "tarjeta bloqueada"
+  ],
+  "reversalPatterns": [
+    "compra reversada",
+    "transaccion reversada",
+    "reverso de compra",
+    "reverso exitoso",
+    "reversion de compra",
+    "anulacion de compra",
+    "compra anulada",
+    "reembolso aprobado",
+    "reembolso por",
+    "devolucion de compra",
+    "se reverso tu compra",
+    "reversamos"
+  ],
+  "cardPaymentPatterns": [
+    "recibimos el pago de tu tarjeta",
+    "pago de tu tarjeta de credito",
+    "abono a tu tarjeta de credito",
+    "pagaste tu tarjeta",
+    "pago exitoso de tarjeta"
+  ],
+  "transferOutPatterns": [
+    "transferencia exitosa",
+    "transferiste",
+    "transferencia por",
+    "transferencia a",
+    "enviaste",
+    "envio exitoso a",
+    "recarga pse exitosa hacia"
+  ],
+  "incomePatterns": [
+    "recibiste una transferencia",
+    "recibiste",
+    "te cayeron",
+    "te enviaron",
+    "abono por",
+    "abono de nomina",
+    "pago de nomina",
+    "consignacion por",
+    "deposito recibido",
+    "rendimientos abonados",
+    "ganaste cashback"
+  ],
+  "expensePatterns": [
+    "compra aprobada",
+    "compra exitosa",
+    "compra por",
+    "compra app",
+    "pagaste",
+    "pago exitoso",
+    "pago aprobado",
+    "debitamos",
+    "retiro exitoso",
+    "retiro por",
+    "sacaste",
+    "consumo por",
+    "cargo por",
+    "cobro automatico"
+  ],
+  "institutions": [
+    {
+      "institutionKey": "bancolombia",
+      "displayName": "Bancolombia",
+      "knownPackages": [
+        "com.todo1.mobile",
+        "co.com.bancolombia.personas.superapp"
+      ],
+      "textSignatures": [
+        "bancolombia",
+        "bcolombia",
+        "a la mano"
+      ],
+      "merchantPatterns": [
+        "(?i)(?:en|a)\\s+([A-Za-z0-9ÁÉÍÓÚÑáéíóúñ*._&/\\-\\s]{2,45}?)(?:\\s+con\\s+|\\s+desde\\s+|\\s+el\\s+\\d|\\s+a\\s+las\\s+|\\s+hora\\s+|\\.\\s*|\\s+t\\.?\\s*cred|\\s+t\\.?\\s*deb|\\s+cta|\\s+saldo|$)"
+      ],
+      "accountDigitsPatterns": [
+        "(?i)(?:t\\.?\\s*cred|t\\.?\\s*deb|tdc|cta(?:\\.\\s*aho|\\.\\s*cte)?|cuenta|ahorros|corriente|prod(?:ucto)?|tarjeta)\\s*(?:nro|no\\.?|terminada\\s+en)?\\s*[*•xX]{0,4}\\s*(\\d{3,4})\\b",
+        "[*•]{1,4}\\s*(\\d{3,4})\\b"
+      ]
+    },
+    {
+      "institutionKey": "nequi",
+      "displayName": "Nequi",
+      "knownPackages": [
+        "com.nequi.MobileApp"
+      ],
+      "textSignatures": [
+        "nequi",
+        "te cayeron"
+      ],
+      "merchantPatterns": [
+        "(?i)(?:pagaste|enviaste|te cayeron|recibiste).*?(?:en|a|de)\\s+([A-Za-z0-9ÁÉÍÓÚÑáéíóúñ*._&/\\-\\s]{2,45}?)(?:\\.|!|\\s+tu saldo|\\s+ref|$)"
+      ]
+    },
+    {
+      "institutionKey": "nu_co",
+      "displayName": "Nu Colombia",
+      "knownPackages": [
+        "com.nu.production"
+      ],
+      "textSignatures": [
+        "nu:",
+        "tarjeta nu",
+        "cuenta nu",
+        "cajita",
+        "moradita"
+      ],
+      "merchantPatterns": [
+        "(?i)(?:en|a|de)\\s+([A-Za-z0-9ÁÉÍÓÚÑáéíóúñ*._&/\\-\\s]{2,45}?)(?:\\s+con\\s+tu\\s+tarjeta|\\s+terminada\\s+en|\\s+[*•]+\\d{3,4}|\\.|$)"
+      ],
+      "accountDigitsPatterns": [
+        "(?i)(?:terminada\\s+en|tarjeta|cuenta|[*•]{1,4})\\s*(\\d{3,4})\\b"
+      ]
+    },
+    {
+      "institutionKey": "davivienda",
+      "displayName": "Davivienda / DaviPlata",
+      "knownPackages": [
+        "com.davivienda.daviviendaapp",
+        "com.davivienda.daviplataapp"
+      ],
+      "textSignatures": [
+        "davivienda",
+        "daviplata"
+      ],
+      "merchantPatterns": [
+        "(?i)(?:en|a)\\s+([A-Za-z0-9ÁÉÍÓÚÑáéíóúñ*._&/\\-\\s]{2,45}?)(?:\\s+con\\s+|\\s+el\\s+\\d|\\.|$)"
+      ],
+      "accountDigitsPatterns": [
+        "(?i)(?:tdc|tdd|tarjeta|cta|cuenta|terminada\\s+en|[*•]{1,4})\\s*[*•]?\\s*(\\d{3,4})\\b"
+      ]
+    },
+    {
+      "institutionKey": "lulo",
+      "displayName": "Lulo Bank",
+      "knownPackages": [
+        "com.lulobank.app"
+      ],
+      "textSignatures": [
+        "lulo bank",
+        "lulo:",
+        "tu lulo"
+      ],
+      "merchantPatterns": [
+        "(?i)(?:en|a|de)\\s+([A-Za-z0-9ÁÉÍÓÚÑáéíóúñ*._&/\\-\\s]{2,45}?)(?:\\s+con\\s+|\\.|$)"
+      ],
+      "accountDigitsPatterns": [
+        "(?i)(?:terminada\\s+en|tarjeta|cuenta|[*•]{1,4})\\s*(\\d{3,4})\\b"
+      ]
+    },
+    {
+      "institutionKey": "bbva_co",
+      "displayName": "BBVA",
+      "knownPackages": [
+        "com.bbva.bbvacontigo",
+        "co.com.bbva.mb"
+      ],
+      "textSignatures": [
+        "bbva"
+      ],
+      "accountDigitsPatterns": [
+        "(?i)(?:tarjeta|cta|cuenta|[*•]{1,4})\\s*(\\d{3,4})\\b"
+      ]
+    }
+  ]
+}

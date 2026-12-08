@@ -1,0 +1,355 @@
+package com.camilo.wallet.domain
+
+import app.cash.turbine.test
+import assertk.assertThat
+import assertk.assertions.hasSize
+import assertk.assertions.isEqualTo
+import assertk.assertions.isNotNull
+import assertk.assertions.isNull
+import assertk.assertions.isTrue
+import com.camilo.wallet.core.money.CurrencyCode
+import com.camilo.wallet.core.money.Money
+import com.camilo.wallet.domain.model.Account
+import com.camilo.wallet.domain.model.AccountType
+import com.camilo.wallet.domain.model.DefaultCatalog
+import com.camilo.wallet.domain.model.NotificationProcessingStatus
+import com.camilo.wallet.domain.model.RawNotificationInput
+import com.camilo.wallet.domain.model.TransactionLifecycleStatus
+import com.camilo.wallet.domain.model.TransactionType
+import com.camilo.wallet.domain.usecase.ApproveNotificationDraftUseCase
+import com.camilo.wallet.domain.usecase.NotificationProcessResult
+import com.camilo.wallet.domain.usecase.ObserveDashboardSummaryUseCase
+import com.camilo.wallet.domain.usecase.ProcessIncomingNotificationUseCase
+import com.camilo.wallet.domain.usecase.RecordManualTransactionUseCase
+import com.camilo.wallet.domain.usecase.ResolveSubAccountSuggestionUseCase
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
+
+class FinancialNlpAndLedgerUseCasesTest {
+
+    private lateinit var ledgerRepo: FakeWalletLedgerRepository
+    private lateinit var fxRepo: FakeExchangeRateRepository
+    private lateinit var settingsRepo: FakeSettingsRepository
+    private lateinit var processNotification: ProcessIncomingNotificationUseCase
+    private lateinit var approveDraft: ApproveNotificationDraftUseCase
+    private lateinit var resolveSubAccount: ResolveSubAccountSuggestionUseCase
+    private lateinit var recordManual: RecordManualTransactionUseCase
+    private lateinit var observeDashboard: ObserveDashboardSummaryUseCase
+
+    private val dec8NoonMs = LocalDate.of(2026, 12, 8)
+        .atTime(12, 0)
+        .atZone(ZoneId.systemDefault())
+        .toInstant()
+        .toEpochMilli()
+
+    @BeforeEach
+    fun setUp() {
+        ledgerRepo = FakeWalletLedgerRepository()
+        fxRepo = FakeExchangeRateRepository()
+        settingsRepo = FakeSettingsRepository(CurrencyCode.COP)
+        processNotification = ProcessIncomingNotificationUseCase(ledgerRepo, fxRepo, settingsRepo)
+        approveDraft = ApproveNotificationDraftUseCase(ledgerRepo, fxRepo)
+        resolveSubAccount = ResolveSubAccountSuggestionUseCase(ledgerRepo)
+        recordManual = RecordManualTransactionUseCase(ledgerRepo, fxRepo)
+        observeDashboard = ObserveDashboardSummaryUseCase(ledgerRepo, fxRepo, settingsRepo)
+    }
+
+    @Test
+    fun `filters unmonitored apps, OTP noise, smishing links, and logs declined cards safely`() = runTest {
+        // 1. Unmonitored app (Instagram) -> ignored completely
+        val unmonitored = processNotification(
+            RawNotificationInput(
+                packageName = "com.instagram.android",
+                title = "Instagram",
+                body = "Pagaste $50.000 por anuncio",
+                postedAtEpochMillis = dec8NoonMs
+            )
+        )
+        assertThat(unmonitored).isEqualTo(NotificationProcessResult.IgnoredUnmonitoredApp)
+
+        // 2. OTP / Clave dinámica -> IGNORED_NOISE
+        val otp = processNotification(
+            RawNotificationInput(
+                packageName = "com.todo1.mobile",
+                title = "Bancolombia",
+                body = "Tu clave dinamica para realizar la transaccion por $100.000 es 482910.",
+                postedAtEpochMillis = dec8NoonMs + 1000
+            )
+        ) as NotificationProcessResult.Recorded
+        assertThat(otp.notification.processingStatus).isEqualTo(NotificationProcessingStatus.IGNORED_NOISE)
+
+        // 3. Smishing SMS with phishing link -> BLOCKED_SMISHING
+        val smishing = processNotification(
+            RawNotificationInput(
+                packageName = "com.google.android.apps.messaging",
+                title = "899123",
+                body = "Bancolombia: Compra por $950.000 en proceso. Cancela aqui https://bit.ly/bcol-alerta",
+                postedAtEpochMillis = dec8NoonMs + 2000
+            )
+        ) as NotificationProcessResult.Recorded
+        assertThat(smishing.notification.processingStatus).isEqualTo(NotificationProcessingStatus.BLOCKED_SMISHING)
+
+        // 4. Declined purchase -> DECLINED_INFO, zero approved spend
+        val declined = processNotification(
+            RawNotificationInput(
+                packageName = "com.nu.production",
+                title = "Nu",
+                body = "Compra rechazada por $180.000,00 en FALABELLA por cupo insuficiente en tu tarjeta *4321",
+                postedAtEpochMillis = dec8NoonMs + 3000
+            )
+        ) as NotificationProcessResult.Recorded
+        assertThat(declined.notification.processingStatus).isEqualTo(NotificationProcessingStatus.DECLINED_INFO)
+
+        val approvedTxs = ledgerRepo.getTransactionsSnapshot()
+            .filter { it.lifecycleStatus == TransactionLifecycleStatus.APPROVED }
+        assertThat(approvedTxs).hasSize(0)
+    }
+
+    @Test
+    fun `deduplicates double notifications across Google Wallet + Bank and Push + SMS`() = runTest {
+        // First create sub-account Visa *1234 under Bancolombia so both apps resolve *1234
+        ledgerRepo.ensureSeeded()
+        ledgerRepo.upsertAccount(
+            Account(
+                id = "acct_bcol_visa_1234",
+                institutionId = "inst_bancolombia",
+                parentAccountId = "acct_global_bancolombia",
+                name = "Visa Bancolombia",
+                type = AccountType.CREDIT_CARD,
+                currency = CurrencyCode.COP,
+                accountNumberHint = "1234"
+            )
+        )
+
+        // Notification 1: Google Wallet NFC Tap
+        val gwallet = processNotification(
+            RawNotificationInput(
+                packageName = "com.google.android.apps.walletnfcrel",
+                title = "CREPES Y WAFFLES",
+                body = "Pagaste $ 38.500 con Visa •••• 1234",
+                postedAtEpochMillis = dec8NoonMs
+            )
+        ) as NotificationProcessResult.Recorded
+        assertThat(gwallet.notification.processingStatus).isEqualTo(NotificationProcessingStatus.AUTO_POSTED)
+
+        // Notification 2 (7 seconds later): Bancolombia Push for exact same purchase
+        val bankPush = processNotification(
+            RawNotificationInput(
+                packageName = "com.todo1.mobile",
+                title = "Bancolombia",
+                body = "Bancolombia le informa Compra por $38.500,00 en CREPES Y WAFFLES POBLADO T.Cred *1234",
+                postedAtEpochMillis = dec8NoonMs + 7_000
+            )
+        ) as NotificationProcessResult.Recorded
+        assertThat(bankPush.notification.processingStatus).isEqualTo(NotificationProcessingStatus.MERGED_DUPLICATE)
+
+        // Notification 3 (25 seconds later): SMS from Bancolombia for exact same purchase
+        val bankSms = processNotification(
+            RawNotificationInput(
+                packageName = "com.google.android.apps.messaging",
+                title = "85594",
+                body = "Bancolombia: Compra por $38,500.00 en CREPES Y WAFFLES con T.Cred *1234. Saldo: $2,000,000",
+                postedAtEpochMillis = dec8NoonMs + 25_000
+            )
+        ) as NotificationProcessResult.Recorded
+        assertThat(bankSms.notification.processingStatus).isEqualTo(NotificationProcessingStatus.MERGED_DUPLICATE)
+
+        val allTxs = ledgerRepo.getTransactionsSnapshot()
+        assertThat(allTxs).hasSize(1)
+        assertThat(allTxs.first().linkedNotificationIds).hasSize(3)
+        assertThat(allTxs.first().categoryId).isEqualTo(DefaultCatalog.CAT_DINING)
+    }
+
+    @Test
+    fun `pairs approved purchase with reversal notification restoring net spend to zero`() = runTest {
+        // 1. Approved purchase in Rappi for $48.900
+        val purchase = processNotification(
+            RawNotificationInput(
+                packageName = "com.nu.production",
+                title = "Compra aprobada",
+                body = "Compra aprobada por $48.900,00 en RAPPI COLOMBIA con tu tarjeta *7744",
+                postedAtEpochMillis = dec8NoonMs
+            )
+        ) as NotificationProcessResult.Recorded
+        assertThat(purchase.notification.processingStatus).isEqualTo(NotificationProcessingStatus.AUTO_POSTED)
+        assertThat(purchase.affectedTransaction?.lifecycleStatus).isEqualTo(TransactionLifecycleStatus.APPROVED)
+
+        // 2. Order cancelled 20 minutes later -> Reversal notification arrives
+        val reversal = processNotification(
+            RawNotificationInput(
+                packageName = "com.nu.production",
+                title = "Compra reversada",
+                body = "Se reverso tu compra por $48.900,00 en RAPPI COLOMBIA en tu tarjeta *7744",
+                postedAtEpochMillis = dec8NoonMs + 20 * 60_000L
+            )
+        ) as NotificationProcessResult.Recorded
+        assertThat(reversal.notification.processingStatus).isEqualTo(NotificationProcessingStatus.AUTO_REVERSED)
+
+        val txs = ledgerRepo.getTransactionsSnapshot()
+        assertThat(txs).hasSize(1)
+        assertThat(txs.first().lifecycleStatus).isEqualTo(TransactionLifecycleStatus.REVERSED)
+        assertThat(txs.first().pairedReversalNotificationId).isEqualTo(reversal.notification.id)
+
+        // Verify dashboard monthly expense is 0!
+        observeDashboard(YearMonth.of(2026, 12)).test {
+            val summary = awaitItem()
+            assertThat(summary.currentMonthExpenseInBase.amountMinor).isEqualTo(0L)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `discovers sub-accounts from bank messages, names them, and retroactively migrates transactions`() = runTest {
+        // Bancolombia initially only has its Global Account. A message arrives with T.Cred *9988!
+        val firstRes = processNotification(
+            RawNotificationInput(
+                packageName = "com.todo1.mobile",
+                title = "Bancolombia",
+                body = "Bancolombia le informa Compra por $120.000,00 en EXITO POBLADO T.Cred *9988",
+                postedAtEpochMillis = dec8NoonMs
+            )
+        ) as NotificationProcessResult.Recorded
+
+        // Initially posted to Bancolombia Global + creates a DiscoveredSubAccountSuggestion for *9988
+        assertThat(firstRes.affectedTransaction?.accountId).isEqualTo("acct_global_bancolombia")
+        assertThat(firstRes.discoveredSubAccount).isNotNull()
+        val suggestion = firstRes.discoveredSubAccount!!
+        assertThat(suggestion.extractedDigits).isEqualTo("9988")
+        assertThat(suggestion.inferredType).isEqualTo(AccountType.CREDIT_CARD)
+
+        // User accepts the suggestion and names it "Mastercard Viajes"
+        val createdSub = resolveSubAccount.acceptAndCreateSubAccount(
+            suggestionId = suggestion.id,
+            customName = "Mastercard Viajes",
+            type = AccountType.CREDIT_CARD,
+            currency = CurrencyCode.COP,
+            retroactivelyMoveMatchingTransactions = true
+        )
+        assertThat(createdSub).isNotNull()
+        assertThat(createdSub!!.name).isEqualTo("Mastercard Viajes")
+
+        // Past *9988 transaction was retroactively moved to "Mastercard Viajes"!
+        val movedTx = ledgerRepo.getTransactionsSnapshot().first()
+        assertThat(movedTx.accountId).isEqualTo(createdSub.id)
+
+        // Next *9988 notification routes directly to "Mastercard Viajes" with no new suggestion prompt!
+        val secondRes = processNotification(
+            RawNotificationInput(
+                packageName = "com.todo1.mobile",
+                title = "Bancolombia",
+                body = "Bancolombia le informa Compra por $65.000,00 en TERPEL LAS PALMAS T.Cred *9988",
+                postedAtEpochMillis = dec8NoonMs + 3_600_000L
+            )
+        ) as NotificationProcessResult.Recorded
+        assertThat(secondRes.affectedTransaction?.accountId).isEqualTo(createdSub.id)
+        assertThat(secondRes.discoveredSubAccount).isNull()
+    }
+
+    @Test
+    fun `handles multi-currency payments and dynamically recalculates dashboard when Base Currency changes`() = runTest {
+        ledgerRepo.ensureSeeded()
+        // Add a USD savings account with initial USD 100.00
+        ledgerRepo.upsertAccount(
+            Account(
+                id = "acct_usd_wise",
+                institutionId = null,
+                name = "Cuenta Dólares",
+                type = AccountType.SAVINGS,
+                currency = CurrencyCode.USD,
+                initialBalanceMinor = 10_000L // USD 100.00
+            )
+        )
+        // Historical FX rate on 2026-12-08: 1 USD = 4,000 COP; Latest FX rate: 1 USD = 4,200 COP
+        fxRepo.setHistoricalUsdRates(
+            "2026-12-08",
+            mapOf(CurrencyCode.COP to 4000.0, CurrencyCode.EUR to 0.90)
+        )
+
+        // Pay USD 25.00 on Amazon using Nu Colombia (which is a COP account!) on 2026-12-08
+        val usdOnCopCard = processNotification(
+            RawNotificationInput(
+                packageName = "com.nu.production",
+                title = "Compra aprobada",
+                body = "Compra aprobada por USD 25.00 en AMAZON.COM con tu tarjeta *4321",
+                postedAtEpochMillis = dec8NoonMs
+            )
+        ) as NotificationProcessResult.Recorded
+
+        val tx = usdOnCopCard.affectedTransaction!!
+        // Preserves original immutable USD 25.00 AND converts to COP 100.000 (at 4,000 historical rate of Dec 8)
+        assertThat(tx.originalMoney).isEqualTo(Money(2_500L, CurrencyCode.USD))
+        assertThat(tx.accountMoney).isEqualTo(Money(10_000_000L, CurrencyCode.COP))
+
+        observeDashboard(YearMonth.of(2026, 12)).test {
+            // 1. Default Base Currency = COP
+            val copSummary = awaitItem()
+            assertThat(copSummary.baseCurrency).isEqualTo(CurrencyCode.COP)
+            // Month expense in COP = USD 25.00 * 4,000 (Dec 8 rate) = COP 100.000
+            assertThat(copSummary.currentMonthExpenseInBase).isEqualTo(Money(10_000_000L, CurrencyCode.COP))
+            // Net worth in COP = USD 100.00 * 4,200 (latest rate = 420.000) - COP 100.000 = COP 320.000
+            assertThat(copSummary.totalNetWorthInBase).isEqualTo(Money(32_000_000L, CurrencyCode.COP))
+
+            // 2. User changes Base Currency dynamically to USD!
+            settingsRepo.setBaseCurrency(CurrencyCode.USD)
+            val usdSummary = awaitItem()
+            assertThat(usdSummary.baseCurrency).isEqualTo(CurrencyCode.USD)
+            // Month expense in USD = exact original USD 25.00!
+            assertThat(usdSummary.currentMonthExpenseInBase).isEqualTo(Money(2_500L, CurrencyCode.USD))
+
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `reconciles transfers between own accounts and trains local NLP from Review Inbox`() = runTest {
+        // 1. Outgoing debit from Bancolombia -> Nequi ($200.000)
+        val outTransfer = processNotification(
+            RawNotificationInput(
+                packageName = "com.todo1.mobile",
+                title = "Bancolombia",
+                body = "Bancolombia: Transferencia exitosa por $200.000,00 a NEQUI desde cta *5511",
+                postedAtEpochMillis = dec8NoonMs
+            )
+        ) as NotificationProcessResult.Recorded
+        assertThat(outTransfer.affectedTransaction?.type).isEqualTo(TransactionType.TRANSFER)
+        assertThat(outTransfer.affectedTransaction?.destinationAccountId).isEqualTo("acct_global_nequi")
+
+        // 2. Unfamiliar merchant sent from generic SMS -> goes to Review Inbox, user confirms & trains NLP!
+        val unknownSms = processNotification(
+            RawNotificationInput(
+                packageName = "com.google.android.apps.messaging",
+                title = "890111",
+                body = "Compra exitosa por $75.000 en VETERINARIA PELUDITOS",
+                postedAtEpochMillis = dec8NoonMs + 10_000L
+            )
+        ) as NotificationProcessResult.Recorded
+        assertThat(unknownSms.notification.processingStatus).isEqualTo(NotificationProcessingStatus.PENDING_REVIEW)
+
+        // User approves and classifies "VETERINARIA PELUDITOS" as Salud y Farmacia on Bancolombia
+        approveDraft.approveAsTransaction(
+            notificationId = unknownSms.notification.id,
+            type = TransactionType.EXPENSE,
+            originalMoney = Money(7_500_000L, CurrencyCode.COP),
+            accountId = "acct_global_bancolombia",
+            categoryId = DefaultCatalog.CAT_HEALTH,
+            merchantName = "VETERINARIA PELUDITOS"
+        )
+
+        // Next time a similar purchase arrives on Bancolombia, NLP remembers "VETERINARIA PELUDITOS" -> CAT_HEALTH!
+        val nextVisit = processNotification(
+            RawNotificationInput(
+                packageName = "com.todo1.mobile",
+                title = "Bancolombia",
+                body = "Bancolombia le informa Compra por $92.000,00 en VETERINARIA PELUDITOS NORTE cta *5511",
+                postedAtEpochMillis = dec8NoonMs + 86_400_000L
+            )
+        ) as NotificationProcessResult.Recorded
+        assertThat(nextVisit.notification.processingStatus).isEqualTo(NotificationProcessingStatus.AUTO_POSTED)
+        assertThat(nextVisit.affectedTransaction?.categoryId).isEqualTo(DefaultCatalog.CAT_HEALTH)
+        assertThat( true ).isTrue()
+    }
+}
