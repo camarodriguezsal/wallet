@@ -33,8 +33,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CurrencyExchange
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -45,6 +48,7 @@ import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -99,6 +103,7 @@ private data class DayTransactionsGroup(
 fun TransactionsScreen(
     state: WalletUiState,
     contentPadding: PaddingValues,
+    onEditTransaction: (LedgerTransaction) -> Unit = {},
     onAction: (WalletAction) -> Unit
 ) {
     val financeColors = LocalFinanceColors.current
@@ -262,6 +267,7 @@ fun TransactionsScreen(
                         accountName = accountsById[tx.accountId]?.name ?: "Cuenta",
                         destinationAccountName = tx.destinationAccountId?.let { accountsById[it]?.name },
                         categoryName = tx.categoryId?.let { categoriesById[it]?.name },
+                        onEdit = { onEditTransaction(tx) },
                         onDelete = { onAction(WalletAction.DeleteTransaction(tx.id)) }
                     )
                 }
@@ -296,6 +302,8 @@ private fun formatFriendlyDateEs(
 @Composable
 fun AddMultiCurrencyTransactionDialog(
     state: WalletUiState,
+    editingTransaction: LedgerTransaction? = null,
+    preselectedAccountId: String? = null,
     onDismiss: () -> Unit,
     onAction: (WalletAction) -> Unit
 ) {
@@ -305,30 +313,65 @@ fun AddMultiCurrencyTransactionDialog(
         return
     }
 
+    val isEditing = editingTransaction != null
     val financeColors = LocalFinanceColors.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    var type by remember { mutableStateOf(TransactionType.EXPENSE) }
-    var selectedAccount by remember { mutableStateOf(accounts.first()) }
-    var destinationAccount by remember {
-        mutableStateOf(accounts.firstOrNull { it.id != selectedAccount.id } ?: accounts.first())
+    val initialAccount = remember(editingTransaction?.id, preselectedAccountId, accounts) {
+        val targetId = editingTransaction?.accountId ?: preselectedAccountId
+        targetId?.let { id -> accounts.firstOrNull { it.id == id } } ?: accounts.first()
+    }
+    val initialDestAccount = remember(editingTransaction?.id, initialAccount.id, accounts) {
+        editingTransaction?.destinationAccountId?.let { id -> accounts.firstOrNull { it.id == id } }
+            ?: accounts.firstOrNull { it.id != initialAccount.id }
+            ?: accounts.first()
     }
 
-    var paymentCurrency by remember { mutableStateOf(selectedAccount.currency) }
+    var type by remember(editingTransaction?.id) {
+        mutableStateOf(editingTransaction?.type ?: TransactionType.EXPENSE)
+    }
+    var selectedAccount by remember(editingTransaction?.id, preselectedAccountId) {
+        mutableStateOf(initialAccount)
+    }
+    var destinationAccount by remember(editingTransaction?.id, initialAccount.id) {
+        mutableStateOf(initialDestAccount)
+    }
+
+    var paymentCurrency by remember(editingTransaction?.id, initialAccount.currency) {
+        mutableStateOf(editingTransaction?.originalMoney?.currency ?: initialAccount.currency)
+    }
     var currencyMenuOpen by remember { mutableStateOf(false) }
 
-    var amountText by remember { mutableStateOf("") }
-    var showCustomRateField by remember { mutableStateOf(false) }
-    var customRateText by remember { mutableStateOf("") }
-    var merchantText by remember { mutableStateOf("") }
-    var noteText by remember { mutableStateOf("") }
+    var amountText by remember(editingTransaction?.id) {
+        mutableStateOf(
+            editingTransaction?.let { tx ->
+                CurrencyInputFormatter.initialRawAmountFromMinor(
+                    tx.originalMoney.amountMinor,
+                    tx.originalMoney.currency
+                )
+            } ?: ""
+        )
+    }
+    var showCustomRateField by remember(editingTransaction?.id) { mutableStateOf(false) }
+    var customRateText by remember(editingTransaction?.id) { mutableStateOf("") }
+    var merchantText by remember(editingTransaction?.id) {
+        mutableStateOf(editingTransaction?.merchantName ?: "")
+    }
+    var noteText by remember(editingTransaction?.id) {
+        mutableStateOf(editingTransaction?.note ?: "")
+    }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     val matchingCategories = remember(state.categories, type) {
         val targetCatType = if (type == TransactionType.INCOME) CategoryType.INCOME else CategoryType.EXPENSE
         state.categories.filter { it.type == targetCatType }
     }
-    var selectedCategory by remember(type) {
-        mutableStateOf(matchingCategories.firstOrNull())
+    var selectedCategory by remember(editingTransaction?.id, type) {
+        mutableStateOf(
+            editingTransaction?.categoryId?.let { cId ->
+                matchingCategories.firstOrNull { it.id == cId }
+            } ?: matchingCategories.firstOrNull()
+        )
     }
     var categoryMenuExpanded by remember { mutableStateOf(false) }
 
@@ -371,6 +414,27 @@ fun AddMultiCurrencyTransactionDialog(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            if (isEditing) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Editar Movimiento",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    IconButton(onClick = { showDeleteConfirm = true }) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteOutline,
+                            contentDescription = "Eliminar movimiento",
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            }
+
             // 1. Segmented Type Pill Selector
             Surface(
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
@@ -690,31 +754,72 @@ fun AddMultiCurrencyTransactionDialog(
                     onClick = {
                         val origMoney = Money.fromMajor(amountMajor, paymentCurrency)
                         val customRate = customRateText.replace(",", ".").toDoubleOrNull()?.takeIf { it > 0.0 }
-                        onAction(
-                            WalletAction.RecordManualTransaction(
-                                type = type,
-                                originalMoney = origMoney,
-                                accountId = selectedAccount.id,
-                                destinationAccountId = if (type == TransactionType.TRANSFER) destinationAccount.id else null,
-                                categoryId = if (type == TransactionType.TRANSFER) null else selectedCategory?.id,
-                                merchantName = merchantText,
-                                note = noteText,
-                                customRateToAccount = customRate
+                        if (editingTransaction != null) {
+                            onAction(
+                                WalletAction.UpdateTransaction(
+                                    transactionId = editingTransaction.id,
+                                    type = type,
+                                    originalMoney = origMoney,
+                                    accountId = selectedAccount.id,
+                                    destinationAccountId = if (type == TransactionType.TRANSFER) destinationAccount.id else null,
+                                    categoryId = if (type == TransactionType.TRANSFER) null else selectedCategory?.id,
+                                    merchantName = merchantText,
+                                    note = noteText,
+                                    customRateToAccount = customRate
+                                )
                             )
-                        )
+                        } else {
+                            onAction(
+                                WalletAction.RecordManualTransaction(
+                                    type = type,
+                                    originalMoney = origMoney,
+                                    accountId = selectedAccount.id,
+                                    destinationAccountId = if (type == TransactionType.TRANSFER) destinationAccount.id else null,
+                                    categoryId = if (type == TransactionType.TRANSFER) null else selectedCategory?.id,
+                                    merchantName = merchantText,
+                                    note = noteText,
+                                    customRateToAccount = customRate
+                                )
+                            )
+                        }
                         onDismiss()
                     },
                     modifier = Modifier.weight(1.6f)
                 ) {
-                    val btnLabel = when (type) {
-                        TransactionType.EXPENSE -> "Guardar Gasto"
-                        TransactionType.INCOME -> "Guardar Ingreso"
-                        TransactionType.TRANSFER -> "Transferir"
+                    val btnLabel = if (isEditing) {
+                        "Guardar Cambios"
+                    } else {
+                        when (type) {
+                            TransactionType.EXPENSE -> "Guardar Gasto"
+                            TransactionType.INCOME -> "Guardar Ingreso"
+                            TransactionType.TRANSFER -> "Transferir"
+                        }
                     }
                     Text(btnLabel, fontWeight = FontWeight.Bold)
                 }
             }
         }
+    }
+
+    if (showDeleteConfirm && editingTransaction != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Eliminar movimiento") },
+            text = { Text("¿Seguro que quieres eliminar '${editingTransaction.merchantName}' (${editingTransaction.originalMoney.format(true)})?") },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        onAction(WalletAction.DeleteTransaction(editingTransaction.id))
+                        showDeleteConfirm = false
+                        onDismiss()
+                    }
+                ) { Text("Eliminar") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancelar") }
+            }
+        )
     }
 }
 

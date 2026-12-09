@@ -114,7 +114,8 @@ sealed interface WalletAction {
         val newName: String,
         val newColorHex: Long,
         val linkedPackageNames: List<String>,
-        val smsSenders: List<String>
+        val smsSenders: List<String>,
+        val routingMode: InstitutionRoutingMode = institution.routingMode
     ) : WalletAction
 
     data class ToggleInstitutionRoutingMode(
@@ -159,6 +160,18 @@ sealed interface WalletAction {
     data class KeepSuggestionInGlobal(val suggestionId: String) : WalletAction
 
     data class RecordManualTransaction(
+        val type: TransactionType,
+        val originalMoney: Money,
+        val accountId: String,
+        val destinationAccountId: String?,
+        val categoryId: String?,
+        val merchantName: String,
+        val note: String,
+        val customRateToAccount: Double?
+    ) : WalletAction
+
+    data class UpdateTransaction(
+        val transactionId: String,
         val type: TransactionType,
         val originalMoney: Money,
         val accountId: String,
@@ -448,7 +461,8 @@ class WalletViewModel(
                     name = trimmedName,
                     colorHex = action.newColorHex,
                     linkedPackageNames = cleanPackages,
-                    smsSenders = cleanSenders
+                    smsSenders = cleanSenders,
+                    routingMode = action.routingMode
                 )
                 ledgerRepository.upsertInstitution(updated)
                 ensureLinkedAppsMonitored(cleanPackages, updated)
@@ -559,6 +573,23 @@ class WalletViewModel(
                 )
                 if (tx != null) {
                     _effects.emit(WalletUiEffect.ShowSnackbar("Movimiento registrado (${tx.originalMoney.format(true)})"))
+                }
+            }
+
+            is WalletAction.UpdateTransaction -> viewModelScope.launch {
+                val tx = recordManualTransaction(
+                    existingTransactionId = action.transactionId,
+                    type = action.type,
+                    originalMoney = action.originalMoney,
+                    accountId = action.accountId,
+                    destinationAccountId = action.destinationAccountId,
+                    categoryId = action.categoryId,
+                    merchantName = action.merchantName,
+                    note = action.note,
+                    customRateToAccount = action.customRateToAccount
+                )
+                if (tx != null) {
+                    _effects.emit(WalletUiEffect.ShowSnackbar("Movimiento actualizado (${tx.originalMoney.format(true)})"))
                 }
             }
 

@@ -426,6 +426,20 @@ class OnDeviceFinancialNlpEngine(
         isGoogleWallet: Boolean = false,
         googleWalletLinkedAccount: Account? = null
     ): AccountRoutingDecision {
+        // 0. If the user explicitly configured this bank as GLOBAL_ONLY, route directly to its Global Account
+        // without splitting by card digits or suggesting sub-accounts!
+        if (matchedInstitution?.routingMode == com.camilo.wallet.domain.model.InstitutionRoutingMode.GLOBAL_ONLY) {
+            val instAccounts = userAccounts.filter { it.institutionId == matchedInstitution.id }
+            val globalAccount = instAccounts.firstOrNull { it.parentAccountId == null }
+                ?: instAccounts.firstOrNull()
+            if (globalAccount != null) {
+                return AccountRoutingDecision(
+                    account = globalAccount,
+                    isUnrecognizedSubAccountDigits = false
+                )
+            }
+        }
+
         // 1. Exact digits match within matched institution (or across all accounts, e.g. Google Wallet Visa *1234!)
         if (!extractedDigits.isNullOrBlank()) {
             val scopedAccounts = if (matchedInstitution != null) {

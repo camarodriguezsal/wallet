@@ -595,4 +595,80 @@ class FinancialNlpAndLedgerUseCasesTest {
         assertThat(ledgerRepo.getTransactionsSnapshot().count { it.originalMoney == Money(5_200_000L, CurrencyCode.COP) })
             .isEqualTo(1)
     }
+
+    @Test
+    fun `all default banks start in SUBACCOUNTS mode and switching a bank to GLOBAL_ONLY routes all charges straight to Global`() = runTest {
+        ledgerRepo.ensureSeeded()
+
+        val allInsts = ledgerRepo.getInstitutionsSnapshot()
+        assertThat(allInsts.all { it.routingMode == com.camilo.wallet.domain.model.InstitutionRoutingMode.SUBACCOUNTS_WITH_SUGGESTIONS })
+            .isTrue()
+
+        // Create a sub-account *0469 under Davivienda, then switch Davivienda to GLOBAL_ONLY
+        val dav = allInsts.first { it.id == "inst_davivienda" }
+        ledgerRepo.upsertAccount(
+            Account(
+                id = "acct_dav_card_0469",
+                institutionId = dav.id,
+                parentAccountId = "acct_global_davivienda",
+                name = "Visa Davivienda *0469",
+                type = AccountType.CREDIT_CARD,
+                currency = CurrencyCode.COP,
+                accountNumberHint = "0469"
+            )
+        )
+        ledgerRepo.upsertInstitution(dav.copy(routingMode = com.camilo.wallet.domain.model.InstitutionRoutingMode.GLOBAL_ONLY))
+
+        val smsInGlobalMode = processNotification(
+            RawNotificationInput(
+                packageName = "com.google.android.apps.messaging",
+                title = "Davivienda",
+                body = "DAVIVIENDA: Compra . Aprobado(a), $40,000, Tarjeta *0469, Hora 19:23,Lugar RICO RAPIDO .",
+                postedAtEpochMillis = dec8NoonMs
+            )
+        ) as NotificationProcessResult.Recorded
+
+        assertThat(smsInGlobalMode.notification.processingStatus).isEqualTo(NotificationProcessingStatus.AUTO_POSTED)
+        assertThat(smsInGlobalMode.affectedTransaction?.accountId).isEqualTo("acct_global_davivienda")
+        assertThat(smsInGlobalMode.discoveredSubAccount).isEqualTo(null)
+    }
+
+    @Test
+    fun `editing a notification transaction from 6 COP to 6 EUR recalculates account balance and preserves notification link`() = runTest {
+        ledgerRepo.ensureSeeded()
+
+        // 1. Notification arrives misparsed as $6 COP in Otros
+        val misparsed = processNotification(
+            RawNotificationInput(
+                packageName = "com.google.android.apps.walletnfcrel",
+                title = "CAFE MADRID",
+                body = "$ 6 •••• 7711",
+                postedAtEpochMillis = dec8NoonMs
+            )
+        ) as NotificationProcessResult.Recorded
+        val originalTx = misparsed.affectedTransaction!!
+        assertThat(originalTx.originalMoney).isEqualTo(Money(600L, CurrencyCode.COP))
+        assertThat(originalTx.accountId).isEqualTo(DefaultCatalog.ACCT_OTROS_ID)
+
+        // 2. User edits it in Historial: changes currency COP -> EUR (6.00 EUR) and moves to Bancolombia Global
+        val edited = recordManual(
+            existingTransactionId = originalTx.id,
+            type = TransactionType.EXPENSE,
+            originalMoney = Money(600L, CurrencyCode.EUR),
+            accountId = "acct_global_bancolombia",
+            categoryId = DefaultCatalog.CAT_DINING,
+            merchantName = "CAFE MADRID",
+            note = "Corregido a euros"
+        )!!
+
+        // Verify currency, converted COP amount (6 EUR * 4200 / 0.92 ≈ 27,391.30 COP), preserved date & notification link!
+        assertThat(edited.id).isEqualTo(originalTx.id)
+        assertThat(edited.originalMoney).isEqualTo(Money(600L, CurrencyCode.EUR))
+        assertThat(edited.accountId).isEqualTo("acct_global_bancolombia")
+        assertThat(edited.accountMoney.currency).isEqualTo(CurrencyCode.COP)
+        assertThat(edited.accountMoney.amountMinor).isEqualTo(2_739_130L)
+        assertThat(edited.dateIso).isEqualTo(originalTx.dateIso)
+        assertThat(edited.linkedNotificationIds).isEqualTo(originalTx.linkedNotificationIds)
+        assertThat(edited.source).isEqualTo(originalTx.source)
+    }
 }

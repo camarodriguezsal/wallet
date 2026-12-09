@@ -69,6 +69,7 @@ fun WalletAppRoot(
     var focusedAccountFromDashboard by rememberSaveable { mutableStateOf(false) }
     var openNlpInSettings by rememberSaveable { mutableStateOf(false) }
     var showAddTxDialog by rememberSaveable { mutableStateOf(false) }
+    var editingTransaction by remember { mutableStateOf<com.camilo.wallet.domain.model.LedgerTransaction?>(null) }
     var pendingFileExport by remember { mutableStateOf<WalletUiEffect.RequestSaveFile?>(null) }
 
     val navigateToTab: (MainTab) -> Unit = { target ->
@@ -205,8 +206,14 @@ fun WalletAppRoot(
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             floatingActionButton = {
-                if (currentTab == MainTab.DASHBOARD || currentTab == MainTab.TRANSACTIONS) {
-                    FloatingActionButton(onClick = { showAddTxDialog = true }) {
+                val showFab = currentTab == MainTab.DASHBOARD ||
+                    currentTab == MainTab.TRANSACTIONS ||
+                    (currentTab == MainTab.ACCOUNTS && focusedAccountGroupKey != null)
+                if (showFab) {
+                    FloatingActionButton(onClick = {
+                        editingTransaction = null
+                        showAddTxDialog = true
+                    }) {
                         Icon(Icons.Default.Add, contentDescription = "Registrar movimiento")
                     }
                 }
@@ -257,6 +264,10 @@ fun WalletAppRoot(
                         onNavigateToInbox = navigateToNlpFromDashboard,
                         onNavigateToAccounts = { navigateToTab(MainTab.ACCOUNTS) },
                         onNavigateToAccountGroup = navigateToAccountGroupFromDashboard,
+                        onEditTransaction = { tx ->
+                            editingTransaction = tx
+                            showAddTxDialog = true
+                        },
                         onOpenNotificationAccessSettings = openNotificationSettings
                     )
 
@@ -272,12 +283,20 @@ fun WalletAppRoot(
                                 focusedAccountFromDashboard = false
                             }
                         },
+                        onEditTransaction = { tx ->
+                            editingTransaction = tx
+                            showAddTxDialog = true
+                        },
                         onAction = viewModel::onAction
                     )
 
                     MainTab.TRANSACTIONS -> TransactionsScreen(
                         state = state,
                         contentPadding = innerPadding,
+                        onEditTransaction = { tx ->
+                            editingTransaction = tx
+                            showAddTxDialog = true
+                        },
                         onAction = viewModel::onAction
                     )
 
@@ -296,9 +315,21 @@ fun WalletAppRoot(
             }
 
             if (showAddTxDialog) {
+                val focusedPrimaryAccountId = if (currentTab == MainTab.ACCOUNTS && focusedAccountGroupKey != null) {
+                    state.dashboard?.institutionGroups
+                        ?.firstOrNull { it.groupKey == focusedAccountGroupKey }
+                        ?.globalAccount?.account?.id
+                } else {
+                    null
+                }
                 AddMultiCurrencyTransactionDialog(
                     state = state,
-                    onDismiss = { showAddTxDialog = false },
+                    editingTransaction = editingTransaction,
+                    preselectedAccountId = focusedPrimaryAccountId,
+                    onDismiss = {
+                        showAddTxDialog = false
+                        editingTransaction = null
+                    },
                     onAction = viewModel::onAction
                 )
             }

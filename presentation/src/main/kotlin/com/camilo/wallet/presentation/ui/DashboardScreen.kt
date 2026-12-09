@@ -109,6 +109,7 @@ fun DashboardScreen(
     onNavigateToInbox: () -> Unit,
     onNavigateToAccounts: () -> Unit,
     onNavigateToAccountGroup: (String) -> Unit,
+    onEditTransaction: (LedgerTransaction) -> Unit = {},
     onOpenNotificationAccessSettings: () -> Unit
 ) {
     val summary = state.dashboard ?: return
@@ -766,7 +767,8 @@ fun DashboardScreen(
                                     tx = tx,
                                     accountName = acctName,
                                     destinationAccountName = destName,
-                                    categoryName = catName
+                                    categoryName = catName,
+                                    onEdit = { onEditTransaction(tx) }
                                 )
                             }
                         }
@@ -966,6 +968,7 @@ fun TransactionRowCard(
     accountName: String,
     destinationAccountName: String?,
     categoryName: String?,
+    onEdit: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null
 ) {
     val financeColors = LocalFinanceColors.current
@@ -987,7 +990,14 @@ fun TransactionRowCard(
         else -> "⇄ "
     }
 
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (onEdit != null) Modifier.clickable(onClick = onEdit)
+                else Modifier
+            )
+    ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1054,16 +1064,22 @@ fun TransactionRowCard(
             val badges = buildList {
                 if (isReversed) add("COMPRA REVERSADA (Neto 0)" to financeColors.reversed)
                 if (isDeclined) add("RECHAZADA (Sin cargo)" to MaterialTheme.colorScheme.error)
-                if (tx.source == TransactionSource.AUTO_CONTRIBUTION || tx.autoContributionRuleId != null) {
-                    add("Aporte automático" to MaterialTheme.colorScheme.primary)
-                }
-                if (tx.linkedNotificationIds.size > 1) {
-                    add("${tx.linkedNotificationIds.size} notificaciones empatadas" to MaterialTheme.colorScheme.primary)
+                when (tx.source) {
+                    TransactionSource.MANUAL -> add("Manual" to MaterialTheme.colorScheme.secondary)
+                    TransactionSource.AUTO_CONTRIBUTION -> add("Aporte automático" to MaterialTheme.colorScheme.primary)
+                    TransactionSource.NOTIFICATION_AUTO,
+                    TransactionSource.NOTIFICATION_REVIEWED -> {
+                        if (tx.linkedNotificationIds.size > 1) {
+                            add("${tx.linkedNotificationIds.size} notif. empatadas" to MaterialTheme.colorScheme.primary)
+                        } else {
+                            add("Notificación" to MaterialTheme.colorScheme.primary)
+                        }
+                    }
                 }
                 if (tx.note.isNotBlank()) add(tx.note to MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
-            if (badges.isNotEmpty() || onDelete != null) {
+            if (badges.isNotEmpty() || onEdit != null || onDelete != null) {
                 Spacer(Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1071,10 +1087,10 @@ fun TransactionRowCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        badges.forEach { (label, tint) ->
+                        badges.take(2).forEach { (label, tint) ->
                             Surface(
                                 color = tint.copy(alpha = 0.12f),
                                 shape = RoundedCornerShape(6.dp)
@@ -1090,15 +1106,27 @@ fun TransactionRowCard(
                             }
                         }
                     }
-                    if (onDelete != null) {
-                        Text(
-                            text = "Eliminar",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier
-                                .padding(start = 8.dp)
-                                .clickable { onDelete() }
-                        )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (onEdit != null) {
+                            Text(
+                                text = "Editar",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.clickable { onEdit() }
+                            )
+                        }
+                        if (onDelete != null) {
+                            Text(
+                                text = "Eliminar",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.clickable { onDelete() }
+                            )
+                        }
                     }
                 }
             }

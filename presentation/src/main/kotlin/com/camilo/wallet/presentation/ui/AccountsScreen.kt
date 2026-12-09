@@ -166,6 +166,7 @@ fun AccountsScreen(
     contentPadding: PaddingValues,
     focusedGroupKey: String? = null,
     onSelectFocusedGroup: (String?) -> Unit = {},
+    onEditTransaction: (com.camilo.wallet.domain.model.LedgerTransaction) -> Unit = {},
     onAction: (WalletAction) -> Unit
 ) {
     val summary = state.dashboard ?: return
@@ -282,32 +283,13 @@ fun AccountsScreen(
                     if (inst != null) {
                         Spacer(Modifier.width(6.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.clickable {
-                                    onAction(WalletAction.ToggleInstitutionRoutingMode(inst))
-                                }
-                            ) {
-                                Text(
-                                    text = if (inst.routingMode == InstitutionRoutingMode.GLOBAL_ONLY)
-                                        "Global"
-                                    else
-                                        "Subcuentas",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
                             IconButton(
                                 onClick = { editInstitutionTarget = inst },
                                 modifier = Modifier.size(32.dp)
                             ) {
                                 Icon(
                                     Icons.Default.Edit,
-                                    contentDescription = "Editar banco y app vinculada",
+                                    contentDescription = "Editar banco y configuración",
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -427,6 +409,7 @@ fun AccountsScreen(
                         accountName = accountsById[tx.accountId]?.name ?: focusedGroup.groupTitle,
                         destinationAccountName = tx.destinationAccountId?.let { accountsById[it]?.name },
                         categoryName = tx.categoryId?.let { categoriesById[it]?.name },
+                        onEdit = { onEditTransaction(tx) },
                         onDelete = { onAction(WalletAction.DeleteTransaction(tx.id)) }
                     )
                 }
@@ -607,20 +590,21 @@ fun AccountsScreen(
         )
     }
 
-    // Dialog 1b: Edit Existing Bank & Linked Notification App
+    // Dialog 1b: Edit Existing Bank, Linked Notification App & Sub-accounts Mode
     editInstitutionTarget?.let { inst ->
         EditInstitutionDialog(
             institution = inst,
             linkableApps = linkableApps,
             onDismiss = { editInstitutionTarget = null },
-            onConfirm = { newName, newColor, linkedPkgs, smsSenders ->
+            onConfirm = { newName, newColor, linkedPkgs, smsSenders, newRoutingMode ->
                 onAction(
                     WalletAction.UpdateInstitution(
                         institution = inst,
                         newName = newName,
                         newColorHex = newColor,
                         linkedPackageNames = linkedPkgs,
-                        smsSenders = smsSenders
+                        smsSenders = smsSenders,
+                        routingMode = newRoutingMode
                     )
                 )
                 editInstitutionTarget = null
@@ -995,30 +979,13 @@ private fun InstitutionGroupCard(
                     if (inst != null) {
                         Spacer(Modifier.width(6.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.clickable { onToggleRoutingMode(inst) }
-                            ) {
-                                Text(
-                                    text = if (inst.routingMode == InstitutionRoutingMode.GLOBAL_ONLY)
-                                        "Global"
-                                    else
-                                        "Subcuentas",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
                             IconButton(
                                 onClick = { onEditInstitution(inst) },
                                 modifier = Modifier.size(28.dp)
                             ) {
                                 Icon(
                                     Icons.Default.Edit,
-                                    contentDescription = "Editar banco y app vinculada",
+                                    contentDescription = "Editar banco y configuración",
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -1112,18 +1079,20 @@ private fun InstitutionGroupCard(
                 }
             }
 
-            Spacer(Modifier.height(6.dp))
-            TextButton(onClick = { onAddSubAccount(inst?.id, globalAcct?.account?.id) }) {
-                Icon(Icons.Default.CreditCard, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    if (inst != null)
-                        "+ Agregar tarjeta o subcuenta en ${inst.name}"
-                    else
-                        "+ Agregar cuenta independiente / otra moneda",
-                    maxLines = 1,
-                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1400)
-                )
+            if (inst == null || inst.routingMode == InstitutionRoutingMode.SUBACCOUNTS_WITH_SUGGESTIONS) {
+                Spacer(Modifier.height(6.dp))
+                TextButton(onClick = { onAddSubAccount(inst?.id, globalAcct?.account?.id) }) {
+                    Icon(Icons.Default.CreditCard, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (inst != null)
+                            "+ Agregar tarjeta o subcuenta en ${inst.name}"
+                        else
+                            "+ Agregar cuenta independiente / otra moneda",
+                        maxLines = 1,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1400)
+                    )
+                }
             }
         }
     }
@@ -1737,13 +1706,13 @@ private fun CreateBankDialog(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 private fun EditInstitutionDialog(
     institution: FinancialInstitution,
     linkableApps: List<LinkableAppOption>,
     onDismiss: () -> Unit,
-    onConfirm: (String, Long, List<String>, List<String>) -> Unit
+    onConfirm: (String, Long, List<String>, List<String>, InstitutionRoutingMode) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var name by remember(institution.id) { mutableStateOf(institution.name) }
@@ -1752,6 +1721,8 @@ private fun EditInstitutionDialog(
     var smsSendersText by remember(institution.id) {
         mutableStateOf(institution.smsSenders.joinToString(", "))
     }
+    var routingMode by remember(institution.id) { mutableStateOf(institution.routingMode) }
+    var showAdvancedSms by remember(institution.id) { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1785,18 +1756,123 @@ private fun EditInstitutionDialog(
                 linkableApps = linkableApps,
                 onPackagesChanged = { selectedPackages = it }
             )
-            OutlinedTextField(
-                value = smsSendersText,
-                onValueChange = { smsSendersText = it },
-                label = { Text("Palabras clave en SMS (separadas por coma)") },
-                shape = RoundedCornerShape(14.dp),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
+
+            // Uniform Segmented Pill Selector: "Solo global" first (left), "Subcuentas y tarjetas" second (right)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Organización de productos",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf(
+                            InstitutionRoutingMode.GLOBAL_ONLY to "Solo global",
+                            InstitutionRoutingMode.SUBACCOUNTS_WITH_SUGGESTIONS to "Subcuentas y tarjetas"
+                        ).forEach { (modeOption, label) ->
+                            val isSelected = routingMode == modeOption
+                            Surface(
+                                color = if (isSelected) MaterialTheme.colorScheme.surface else Color.Transparent,
+                                shadowElevation = if (isSelected) 2.dp else 0.dp,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { routingMode = modeOption }
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 10.dp)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        modifier = Modifier.basicMarquee(
+                                            iterations = Int.MAX_VALUE,
+                                            initialDelayMillis = 1400
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Text(
+                    text = if (routingMode == InstitutionRoutingMode.SUBACCOUNTS_WITH_SUGGESTIONS) {
+                        "Permite tarjetas/subcuentas separadas (*1234) y sugiere nuevas al detectarlas en mensajes."
+                    } else {
+                        "Todos los movimientos de este banco van directo a su cuenta global sin pedir ni mostrar subcuentas."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Color del banco", style = MaterialTheme.typography.labelMedium)
                 ColorSwatchPicker(selectedColorHex = colorHex, onSelect = { colorHex = it })
             }
+
+            // Collapsible Advanced Options (SMS Keyword Filters)
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showAdvancedSms = !showAdvancedSms }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Opciones avanzadas (filtros de SMS)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Icon(
+                        if (showAdvancedSms) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = showAdvancedSms) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = smsSendersText,
+                        onValueChange = { smsSendersText = it },
+                        label = { Text("Palabras clave en SMS (separadas por coma)") },
+                        shape = RoundedCornerShape(14.dp),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = "Usa palabras clave o códigos cortos (ej. davivienda, 85888) para diferenciar mensajes SMS de este banco.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1815,7 +1891,7 @@ private fun EditInstitutionDialog(
                             .split(",")
                             .map { it.trim() }
                             .filter { it.isNotBlank() }
-                        onConfirm(name, colorHex, selectedPackages, parsedSenders)
+                        onConfirm(name, colorHex, selectedPackages, parsedSenders, routingMode)
                     },
                     modifier = Modifier.weight(1.6f)
                 ) {

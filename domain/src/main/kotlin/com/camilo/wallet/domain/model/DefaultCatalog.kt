@@ -239,7 +239,7 @@ object DefaultCatalog {
             countryCode = "CO",
             linkedPackageNames = listOf("com.davivienda.daviplataapp"),
             smsSenders = listOf("daviplata"),
-            routingMode = InstitutionRoutingMode.GLOBAL_ONLY,
+            routingMode = InstitutionRoutingMode.SUBACCOUNTS_WITH_SUGGESTIONS,
             colorHex = 0xFFE53935L,
             iconKey = "wallet",
             sortOrder = 4
@@ -251,7 +251,7 @@ object DefaultCatalog {
             countryCode = "CO",
             linkedPackageNames = listOf("com.nequi.MobileApp"),
             smsSenders = listOf("85954", "nequi"),
-            routingMode = InstitutionRoutingMode.GLOBAL_ONLY,
+            routingMode = InstitutionRoutingMode.SUBACCOUNTS_WITH_SUGGESTIONS,
             colorHex = 0xFF7B1FA2L,
             iconKey = "wallet",
             sortOrder = 5
@@ -376,7 +376,7 @@ object DefaultCatalog {
             countryCode = "CO",
             linkedPackageNames = listOf("ar.com.uala"),
             smsSenders = listOf("uala"),
-            routingMode = InstitutionRoutingMode.GLOBAL_ONLY,
+            routingMode = InstitutionRoutingMode.SUBACCOUNTS_WITH_SUGGESTIONS,
             colorHex = 0xFF1E88E5L,
             iconKey = "wallet"
         ),
@@ -387,7 +387,7 @@ object DefaultCatalog {
             countryCode = "CO",
             linkedPackageNames = listOf("co.pibank.app"),
             smsSenders = listOf("pibank"),
-            routingMode = InstitutionRoutingMode.GLOBAL_ONLY,
+            routingMode = InstitutionRoutingMode.SUBACCOUNTS_WITH_SUGGESTIONS,
             colorHex = 0xFF00897BL,
             iconKey = "bank"
         ),

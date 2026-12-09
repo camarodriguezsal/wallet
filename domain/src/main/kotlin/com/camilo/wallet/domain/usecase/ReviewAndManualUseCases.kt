@@ -220,7 +220,13 @@ class RecordManualTransactionUseCase(
     ): LedgerTransaction? {
         val accounts = ledgerRepository.getAccountsSnapshot().associateBy { it.id }
         val account = accounts[accountId] ?: return null
-        val dateIso = ProcessIncomingNotificationUseCase.epochMillisToLocalDateIso(timestampEpochMillis)
+        val existingTx = existingTransactionId?.let { id ->
+            ledgerRepository.getTransactionsSnapshot().firstOrNull { it.id == id }
+        }
+
+        val effectiveTimestamp = existingTx?.timestampEpochMillis ?: timestampEpochMillis
+        val dateIso = existingTx?.dateIso?.takeIf { it.isNotBlank() }
+            ?: ProcessIncomingNotificationUseCase.epochMillisToLocalDateIso(effectiveTimestamp)
 
         val rateToAccount = if (originalMoney.currency == account.currency) {
             1.0
@@ -238,6 +244,11 @@ class RecordManualTransactionUseCase(
             null
         }
 
+        val resolvedMerchant = merchantName.trim().ifBlank {
+            existingTx?.merchantName?.takeIf { it.isNotBlank() }
+                ?: if (type == TransactionType.TRANSFER) "Transferencia → ${destAccount?.name.orEmpty()}" else "Movimiento Manual"
+        }
+
         val tx = LedgerTransaction(
             id = existingTransactionId ?: "tx_${UUID.randomUUID()}",
             type = type,
@@ -249,18 +260,34 @@ class RecordManualTransactionUseCase(
             destinationAccountId = destAccount?.id,
             destinationMoney = destMoney,
             categoryId = if (type == TransactionType.TRANSFER) null else categoryId,
-            merchantName = merchantName.trim().ifBlank {
-                if (type == TransactionType.TRANSFER) "Transferencia → ${destAccount?.name.orEmpty()}" else "Movimiento Manual"
-            },
+            merchantName = resolvedMerchant,
             note = note.trim(),
-            timestampEpochMillis = timestampEpochMillis,
+            timestampEpochMillis = effectiveTimestamp,
             dateIso = dateIso,
-            lifecycleStatus = TransactionLifecycleStatus.APPROVED,
-            source = TransactionSource.MANUAL
+            lifecycleStatus = existingTx?.lifecycleStatus ?: TransactionLifecycleStatus.APPROVED,
+            source = existingTx?.source ?: TransactionSource.MANUAL,
+            linkedNotificationIds = existingTx?.linkedNotificationIds ?: emptyList(),
+            pairedReversalNotificationId = existingTx?.pairedReversalNotificationId,
+            autoContributionRuleId = existingTx?.autoContributionRuleId
         )
         ledgerRepository.upsertTransaction(tx)
-        if (existingTransactionId == null && tx.type == TransactionType.INCOME) {
+
+        if (existingTx == null && tx.type == TransactionType.INCOME) {
             triggerIncomeBasedContributions(tx)
+        } else if (existingTx != null &&
+            existingTx.linkedNotificationIds.isNotEmpty() &&
+            tx.type != TransactionType.TRANSFER &&
+            !tx.categoryId.isNullOrBlank()
+        ) {
+            val normalizedMerchant = TextNormalizer.cleanMerchantName(tx.merchantName)
+            if (normalizedMerchant.isNotBlank()) {
+                ledgerRepository.trainMerchantAndTokens(
+                    normalizedMerchant = normalizedMerchant,
+                    categoryId = tx.categoryId,
+                    preferredAccountId = tx.accountId,
+                    tokens = TextNormalizer.tokenize(normalizedMerchant)
+                )
+            }
         }
         return tx
     }
