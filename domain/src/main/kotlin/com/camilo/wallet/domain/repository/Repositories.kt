@@ -4,7 +4,9 @@ import com.camilo.wallet.core.money.CurrencyCode
 import com.camilo.wallet.domain.model.Account
 import com.camilo.wallet.domain.model.AutoContributionRule
 import com.camilo.wallet.domain.model.Category
+import com.camilo.wallet.domain.model.DashboardWidgetId
 import com.camilo.wallet.domain.model.DiscoveredSubAccountSuggestion
+import com.camilo.wallet.domain.model.EvolutionChartConfig
 import com.camilo.wallet.domain.model.ExchangeRateQuote
 import com.camilo.wallet.domain.model.FinancialInstitution
 import com.camilo.wallet.domain.model.LedgerTransaction
@@ -38,7 +40,11 @@ interface WalletLedgerRepository {
     suspend fun getActiveRulePacks(): List<CountryRulePack>
 
     suspend fun upsertInstitution(institution: FinancialInstitution)
+    suspend fun deleteInstitution(institutionId: String, moveTransactionsToOtros: Boolean = true)
+    suspend fun updateInstitutionsOrder(orderedInstitutionIds: List<String>)
     suspend fun upsertAccount(account: Account)
+    suspend fun deleteAccount(accountId: String, moveTransactionsToOtros: Boolean = true)
+    suspend fun updateAccountsOrder(orderedAccountIds: List<String>)
     suspend fun upsertSubAccountSuggestion(suggestion: DiscoveredSubAccountSuggestion)
     suspend fun upsertTransaction(transaction: LedgerTransaction)
     suspend fun deleteTransaction(transactionId: String)
@@ -75,12 +81,18 @@ interface SettingsRepository {
     fun observeOfflineFxOnly(): Flow<Boolean>
     fun observeThemePreference(): Flow<AppThemePreference>
     fun observeAllowAllFinancialNotificationsInSimulator(): Flow<Boolean>
+    fun observeDashboardWidgetOrder(): Flow<List<DashboardWidgetId>>
+    fun observeEvolutionChartConfig(): Flow<EvolutionChartConfig>
 
     suspend fun getBaseCurrency(): CurrencyCode
     suspend fun setBaseCurrency(currency: CurrencyCode)
     suspend fun isOfflineFxOnly(): Boolean
     suspend fun setOfflineFxOnly(offlineOnly: Boolean)
     suspend fun setThemePreference(preference: AppThemePreference)
+    suspend fun setDashboardWidgetOrder(order: List<DashboardWidgetId>)
+    suspend fun setEvolutionChartConfig(config: EvolutionChartConfig)
+    suspend fun hasCompletedInitialSeed(): Boolean
+    suspend fun markInitialSeedCompleted()
 }
 
 interface ExchangeRateRepository {

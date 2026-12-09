@@ -1,6 +1,9 @@
 package com.camilo.wallet.presentation.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,40 +13,56 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.TrendingDown
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.CurrencyExchange
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.DragIndicator
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material.icons.filled.TrendingDown
-import androidx.compose.material.icons.filled.TrendingUp
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -62,15 +82,23 @@ import com.camilo.wallet.designsystem.components.CategoryDonutChart
 import com.camilo.wallet.designsystem.components.ChartCategorySliceUi
 import com.camilo.wallet.designsystem.components.ChartMonthlyBarUi
 import com.camilo.wallet.designsystem.components.MonthlyCashFlowBarChart
+import com.camilo.wallet.designsystem.components.ReorderableColumn
 import com.camilo.wallet.designsystem.theme.LocalFinanceColors
+import com.camilo.wallet.domain.model.DashboardWidgetId
+import com.camilo.wallet.domain.model.EvolutionChartConfig
+import com.camilo.wallet.domain.model.EvolutionGroupingMode
+import com.camilo.wallet.domain.model.EvolutionRangePreset
 import com.camilo.wallet.domain.model.LedgerTransaction
 import com.camilo.wallet.domain.model.TransactionLifecycleStatus
 import com.camilo.wallet.domain.model.TransactionSource
 import com.camilo.wallet.domain.model.TransactionType
 import com.camilo.wallet.presentation.WalletAction
 import com.camilo.wallet.presentation.WalletUiState
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DashboardScreen(
     state: WalletUiState,
@@ -83,324 +111,518 @@ fun DashboardScreen(
     val summary = state.dashboard ?: return
     val financeColors = LocalFinanceColors.current
     var showCurrencyMenu by remember { mutableStateOf(false) }
+    var isOrganizeMode by remember { mutableStateOf(false) }
+    var showEvolutionConfigDialog by remember { mutableStateOf(false) }
+    var isWidgetDragging by remember { mutableStateOf(false) }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = 16.dp,
-            end = 16.dp,
-            top = contentPadding.calculateTopPadding() + 8.dp,
-            bottom = contentPadding.calculateBottomPadding() + 88.dp
-        ),
+    val visibleWidgets = remember(
+        state.dashboardWidgetOrder,
+        summary.activeAutoContributionRules,
+        summary.recentTransactions
+    ) {
+        state.dashboardWidgetOrder.filter { widgetId ->
+            when (widgetId) {
+                DashboardWidgetId.AUTO_CONTRIBUTIONS -> summary.activeAutoContributionRules.isNotEmpty()
+                DashboardWidgetId.RECENT_TRANSACTIONS -> summary.recentTransactions.isNotEmpty()
+                else -> true
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState(), enabled = !isWidgetDragging)
+            .padding(
+                start = 16.dp,
+                end = 16.dp,
+                top = contentPadding.calculateTopPadding() + 8.dp,
+                bottom = contentPadding.calculateBottomPadding() + 88.dp
+            ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Header with Base Currency Selector & FX Refresh
-        item(key = "header") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+        // 1. Header: "Wallet" + Organize Widgets Toggle + Base Currency Selector + FX Refresh
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Wallet",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { isOrganizeMode = !isOrganizeMode }) {
+                    Icon(
+                        Icons.Default.DragIndicator,
+                        contentDescription = "Organizar widgets de inicio",
+                        tint = if (isOrganizeMode) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Box {
+                    AssistChip(
+                        onClick = { showCurrencyMenu = true },
+                        label = {
+                            Text(
+                                text = "Base: ${state.baseCurrency.name}",
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Default.CurrencyExchange,
+                                contentDescription = "Cambiar moneda base",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    )
+                    DropdownMenu(
+                        expanded = showCurrencyMenu,
+                        onDismissRequest = { showCurrencyMenu = false }
+                    ) {
+                        CurrencyCode.entries.forEach { currency ->
+                            DropdownMenuItem(
+                                text = { Text("${currency.name} — ${currency.displayNameEs} (${currency.symbol})") },
+                                onClick = {
+                                    showCurrencyMenu = false
+                                    onAction(WalletAction.ChangeBaseCurrency(currency))
+                                }
+                            )
+                        }
+                    }
+                }
+
+                IconButton(
+                    onClick = { onAction(WalletAction.RefreshExchangeRates) },
+                    enabled = !state.isRefreshingFx && !state.offlineFxOnly
+                ) {
+                    Icon(
+                        Icons.Default.Refresh,
+                        contentDescription = "Actualizar tasas de cambio"
+                    )
+                }
+            }
+        }
+
+        if (state.isRefreshingFx) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+
+        if (isOrganizeMode) {
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     Text(
-                        text = "Mi Finanzas",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold
+                        text = "Mantén presionado un bloque o usa ↑ / ↓ para ordenar tu Inicio",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.weight(1f)
                     )
-                    Text(
-                        text = "FX: ${summary.latestFxProviderLabel}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box {
-                        AssistChip(
-                            onClick = { showCurrencyMenu = true },
-                            label = {
-                                Text(
-                                    text = "Base: ${state.baseCurrency.name}",
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Default.CurrencyExchange,
-                                    contentDescription = "Cambiar moneda base",
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        )
-                        DropdownMenu(
-                            expanded = showCurrencyMenu,
-                            onDismissRequest = { showCurrencyMenu = false }
-                        ) {
-                            CurrencyCode.entries.forEach { currency ->
-                                DropdownMenuItem(
-                                    text = { Text("${currency.name} — ${currency.displayNameEs} (${currency.symbol})") },
-                                    onClick = {
-                                        showCurrencyMenu = false
-                                        onAction(WalletAction.ChangeBaseCurrency(currency))
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    IconButton(
-                        onClick = { onAction(WalletAction.RefreshExchangeRates) },
-                        enabled = !state.isRefreshingFx && !state.offlineFxOnly
-                    ) {
-                        Icon(
-                            Icons.Default.Refresh,
-                            contentDescription = "Actualizar tasas de cambio"
-                        )
+                    TextButton(onClick = { isOrganizeMode = false }) {
+                        Text("Listo")
                     }
                 }
-            }
-            if (state.isRefreshingFx) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
             }
         }
 
-        // 2. Notification Access Quick Banner if not yet granted
+        // 2. Notification Access & Actionable Alerts (always pinned at top when active)
         if (!state.isNotificationAccessGranted) {
-            item(key = "notif_permission_banner") {
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.NotificationsActive,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer
+                    Icon(
+                        Icons.Default.NotificationsActive,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Activa la lectura de notificaciones",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Activa la lectura de notificaciones",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                            Text(
-                                text = "Habilita el acceso para capturar pagos de tus bancos seleccionados o usa el Simulador NLP.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                        }
-                        FilledTonalButton(onClick = onOpenNotificationAccessSettings) {
-                            Text("Activar")
-                        }
+                        Text(
+                            text = "Habilita el acceso para capturar pagos de tus bancos seleccionados o usa el Simulador NLP.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                    FilledTonalButton(onClick = onOpenNotificationAccessSettings) {
+                        Text("Activar")
                     }
                 }
             }
         }
 
-        // 3. Actionable Alerts: Pending NLP Reviews & Newly Discovered Sub-Accounts (*1234)
         if (summary.pendingSubAccountSuggestions.isNotEmpty()) {
-            item(key = "subaccount_alert") {
-                val first = summary.pendingSubAccountSuggestions.first()
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.tertiaryContainer
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onNavigateToAccounts() }
+            val first = summary.pendingSubAccountSuggestions.first()
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.tertiaryContainer
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onNavigateToAccounts() }
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.CreditCard,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onTertiaryContainer
+                    Icon(
+                        Icons.Default.CreditCard,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onTertiaryContainer
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${summary.pendingSubAccountSuggestions.size} nueva(s) tarjeta/subcuenta detectada(s)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer
                         )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${summary.pendingSubAccountSuggestions.size} nueva(s) tarjeta/subcuenta detectada(s)",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer
-                            )
-                            Text(
-                                text = "Ej: ${first.institutionName} *${first.extractedDigits}. Toca para nombrarla o dejarla global.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer
-                            )
-                        }
+                        Text(
+                            text = "Ej: ${first.institutionName} *${first.extractedDigits}. Toca para nombrarla o dejarla global.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
                     }
                 }
             }
         }
 
         if (summary.pendingReviewNotifications.isNotEmpty()) {
-            item(key = "inbox_alert") {
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onNavigateToInbox() }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${summary.pendingReviewNotifications.size} movimiento(s) por revisar y entrenar NLP",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            Text(
-                                text = "Confirma en 1 toque para que el motor local aprenda el comercio o reverso.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 4. Net Worth Hero Card (Multi-currency consolidated in Base Currency)
-        item(key = "net_worth_hero") {
-            ElevatedCard(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp)
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onNavigateToInbox() }
             ) {
-                Column(modifier = Modifier.padding(18.dp)) {
-                    Text(
-                        text = "Patrimonio Neto Consolidado (${summary.baseCurrency.name})",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        Icons.Default.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer
                     )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = summary.totalNetWorthInBase.format(includeCurrencyCode = true),
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Surface(
-                            color = financeColors.incomeContainer,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                Text(
-                                    text = "Liquidez / Ahorros",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = financeColors.onIncomeContainer
-                                )
-                                Text(
-                                    text = summary.availableLiquidInBase.format(),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = financeColors.onIncomeContainer
-                                )
-                            }
-                        }
-                        Surface(
-                            color = financeColors.expenseContainer,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                Text(
-                                    text = "Deuda T. Crédito",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = financeColors.onExpenseContainer
-                                )
-                                Text(
-                                    text = summary.creditCardDebtInBase.format(),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = financeColors.onExpenseContainer
-                                )
-                            }
-                        }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${summary.pendingReviewNotifications.size} movimiento(s) por revisar y entrenar NLP",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Text(
+                            text = "Confirma en 1 toque para que el motor local aprenda el comercio o reverso.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
                     }
                 }
             }
         }
 
-        // 5. Quick Bank / Account Chips Overview
-        item(key = "institution_pills") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Bancos y Cuentas",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Gestionar →",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.clickable { onNavigateToAccounts() }
-                    )
+        // 3. Reorderable Dashboard Widgets (Long-Press + Drag OR ↑/↓ arrows in Organize Mode!)
+        ReorderableColumn(
+            items = visibleWidgets,
+            key = { it.name },
+            spacing = 14.dp,
+            onDraggingStateChange = { isWidgetDragging = it },
+            onReorder = { newVisibleOrder ->
+                val hiddenWidgets = state.dashboardWidgetOrder.filter { it !in newVisibleOrder }
+                onAction(WalletAction.ReorderDashboardWidgets(newVisibleOrder + hiddenWidgets))
+            }
+        ) { widgetId, isDragging, index, totalCount ->
+            val dragBorderModifier = if (isDragging) {
+                Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(16.dp))
+            } else {
+                Modifier
+            }
+            val moveWidget = { delta: Int ->
+                val targetIdx = (index + delta).coerceIn(0, visibleWidgets.lastIndex)
+                if (targetIdx != index) {
+                    val mutable = visibleWidgets.toMutableList()
+                    val item = mutable.removeAt(index)
+                    mutable.add(targetIdx, item)
+                    val hiddenWidgets = state.dashboardWidgetOrder.filter { it !in mutable }
+                    onAction(WalletAction.ReorderDashboardWidgets(mutable + hiddenWidgets))
                 }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    summary.institutionGroups.forEach { group ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            tonalElevation = 2.dp,
-                            modifier = Modifier.clickable { onNavigateToAccounts() }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(dragBorderModifier)
+            ) {
+                if (isOrganizeMode) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Default.DragIndicator,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = widgetId.displayNameEs,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Row {
+                            IconButton(
+                                onClick = { moveWidget(-1) },
+                                enabled = index > 0,
+                                modifier = Modifier.size(30.dp)
                             ) {
-                                Icon(
-                                    Icons.Default.AccountBalance,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
+                                Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Subir widget")
+                            }
+                            IconButton(
+                                onClick = { moveWidget(1) },
+                                enabled = index < totalCount - 1,
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Bajar widget")
+                            }
+                        }
+                    }
+                }
+
+                when (widgetId) {
+                    DashboardWidgetId.BALANCE_HERO -> {
+                        ElevatedCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = if (isDragging) CardDefaults.elevatedCardColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer
+                            ) else CardDefaults.elevatedCardColors()
+                        ) {
+                            Column(modifier = Modifier.padding(18.dp)) {
+                                Text(
+                                    text = "Saldo Total (${summary.baseCurrency.name})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                Column {
-                                    val subCount = group.subAccounts.size
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = summary.totalNetWorthInBase.format(includeCurrencyCode = true),
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(Modifier.height(14.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Surface(
+                                        color = financeColors.incomeContainer,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Column(modifier = Modifier.padding(10.dp)) {
+                                            Text(
+                                                text = "Disponible",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = financeColors.onIncomeContainer
+                                            )
+                                            Text(
+                                                text = summary.availableLiquidInBase.format(),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = financeColors.onIncomeContainer
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        color = financeColors.expenseContainer,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Column(modifier = Modifier.padding(10.dp)) {
+                                            Text(
+                                                text = "Deuda",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = financeColors.onExpenseContainer
+                                            )
+                                            Text(
+                                                text = summary.creditCardDebtInBase.format(),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = financeColors.onExpenseContainer
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    DashboardWidgetId.BANKS_GRID -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Bancos y Cuentas",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Gestionar →",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.clickable { onNavigateToAccounts() }
+                                )
+                            }
+
+                            val rows = summary.institutionGroups.chunked(2)
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                rows.forEach { rowGroups ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        rowGroups.forEach { group ->
+                                            val brandColor = Color(group.accentColorHex)
+                                            val subCount = group.subAccounts.size
+                                            val displayTitle = if (subCount > 0) {
+                                                "${group.groupTitle} ($subCount sub)"
+                                            } else {
+                                                group.groupTitle
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                tonalElevation = 2.dp,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(74.dp)
+                                                    .clickable { onNavigateToAccounts() }
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxSize(),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .width(5.dp)
+                                                            .fillMaxHeight()
+                                                            .background(brandColor)
+                                                    )
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(30.dp)
+                                                                .clip(CircleShape)
+                                                                .background(brandColor.copy(alpha = 0.16f)),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            Icon(
+                                                                Icons.Default.AccountBalance,
+                                                                contentDescription = null,
+                                                                tint = brandColor,
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                        }
+                                                        Column(
+                                                            modifier = Modifier.weight(1f),
+                                                            verticalArrangement = Arrangement.Center
+                                                        ) {
+                                                            Text(
+                                                                text = displayTitle,
+                                                                style = MaterialTheme.typography.labelMedium,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                maxLines = 1,
+                                                                modifier = Modifier.basicMarquee(
+                                                                    iterations = Int.MAX_VALUE,
+                                                                    initialDelayMillis = 1200
+                                                                )
+                                                            )
+                                                            Spacer(Modifier.height(2.dp))
+                                                            Text(
+                                                                text = group.totalInBaseCurrency.format(),
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                fontWeight = FontWeight.Medium,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (rowGroups.size == 1) {
+                                            Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    DashboardWidgetId.AUTO_CONTRIBUTIONS -> {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onNavigateToAccounts() }
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "Aportes Automáticos Activos (${summary.activeAutoContributionRules.size})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                summary.activeAutoContributionRules.take(3).forEach { rule ->
+                                    val nextHint = if (rule.nextExecutionDateIso.isNotBlank()) {
+                                        " • Próximo: ${rule.nextExecutionDateIso}"
+                                    } else {
+                                        " • Al recibir ingreso"
+                                    }
                                     Text(
-                                        text = if (subCount > 0) "${group.groupTitle} ($subCount sub)" else group.groupTitle,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = group.totalInBaseCurrency.format(),
+                                        text = "• ${rule.name}$nextHint",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -408,173 +630,329 @@ fun DashboardScreen(
                             }
                         }
                     }
-                }
-            }
-        }
 
-        // 5b. Active Automatic Contributions Summary Card
-        if (summary.activeAutoContributionRules.isNotEmpty()) {
-            item(key = "active_auto_contributions") {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onNavigateToAccounts() }
-                ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = "Aportes Automáticos Activos (${summary.activeAutoContributionRules.size})",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        summary.activeAutoContributionRules.take(3).forEach { rule ->
-                            val nextHint = if (rule.nextExecutionDateIso.isNotBlank()) {
-                                " • Próximo: ${rule.nextExecutionDateIso}"
-                            } else {
-                                " • Al recibir ingreso"
+                    DashboardWidgetId.CASH_FLOW -> {
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Text(
+                                    text = "Flujo de Caja del Mes",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Excluye transferencias propias y compras reversadas/rechazadas",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(Modifier.height(12.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(Icons.AutoMirrored.Filled.TrendingUp, null, tint = financeColors.income, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Ingresos", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                        Text(
+                                            text = summary.currentMonthIncomeInBase.format(),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = financeColors.income
+                                        )
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(Icons.AutoMirrored.Filled.TrendingDown, null, tint = financeColors.expense, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Gastos", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                        Text(
+                                            text = summary.currentMonthExpenseInBase.format(),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = financeColors.expense
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = "Balance neto: ${summary.currentMonthNetCashFlowInBase.format(true)}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
+                        }
+                    }
+
+                    DashboardWidgetId.EVOLUTION_CHART -> {
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { showEvolutionConfigDialog = true },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Evolución (${summary.baseCurrency.name})",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = summary.evolutionSubtitleEs,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    AssistChip(
+                                        onClick = { showEvolutionConfigDialog = true },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Default.DateRange,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        label = { Text("Editar") }
+                                    )
+                                }
+                                Spacer(Modifier.height(12.dp))
+                                MonthlyCashFlowBarChart(
+                                    points = summary.sixMonthTrend.map {
+                                        ChartMonthlyBarUi(
+                                            monthLabel = it.labelEs,
+                                            incomeMajor = it.incomeInBase.toMajorDouble(),
+                                            expenseMajor = it.expenseInBase.toMajorDouble()
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    DashboardWidgetId.CATEGORY_DONUT -> {
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Text(
+                                    text = "Distribución por Categorías",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(Modifier.height(12.dp))
+                                CategoryDonutChart(
+                                    slices = summary.categoryBreakdown.map {
+                                        ChartCategorySliceUi(
+                                            label = it.category.name,
+                                            formattedAmount = it.amountInBase.format(),
+                                            fraction = it.shareFraction,
+                                            colorHex = it.category.colorHex
+                                        )
+                                    },
+                                    centerLabel = summary.currentMonthExpenseInBase.format(),
+                                    centerSubLabel = "Gastos"
+                                )
+                            }
+                        }
+                    }
+
+                    DashboardWidgetId.RECENT_TRANSACTIONS -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
-                                text = "• ${rule.name}$nextHint",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = "Últimos Movimientos",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
                             )
+                            summary.recentTransactions.take(6).forEach { tx ->
+                                val acctName = state.accounts.firstOrNull { it.id == tx.accountId }?.name ?: "Cuenta"
+                                val destName = tx.destinationAccountId?.let { dstId ->
+                                    state.accounts.firstOrNull { it.id == dstId }?.name
+                                }
+                                val catName = tx.categoryId?.let { cId ->
+                                    state.categories.firstOrNull { it.id == cId }?.name
+                                }
+                                TransactionRowCard(
+                                    tx = tx,
+                                    accountName = acctName,
+                                    destinationAccountName = destName,
+                                    categoryName = catName
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+    }
 
-        // 6. Monthly Cash Flow Card (Excludes own-account transfers, declined & reversed purchases!)
-        item(key = "monthly_cash_flow") {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "Flujo de Caja del Mes",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Excluye transferencias entre tus cuentas y compras reversadas/rechazadas",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(12.dp))
+    if (showEvolutionConfigDialog) {
+        EvolutionConfigDialog(
+            currentConfig = state.evolutionChartConfig,
+            onDismiss = { showEvolutionConfigDialog = false },
+            onSave = { newConfig ->
+                onAction(WalletAction.UpdateEvolutionConfig(newConfig))
+                showEvolutionConfigDialog = false
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable
+private fun EvolutionConfigDialog(
+    currentConfig: EvolutionChartConfig,
+    onDismiss: () -> Unit,
+    onSave: (EvolutionChartConfig) -> Unit
+) {
+    var preset by remember(currentConfig) { mutableStateOf(currentConfig.preset) }
+    var grouping by remember(currentConfig) { mutableStateOf(currentConfig.groupingMode) }
+    var intervalDaysText by remember(currentConfig) { mutableStateOf(currentConfig.intervalDays.toString()) }
+
+    val today = remember { LocalDate.now() }
+    var startDateIso by remember(currentConfig) {
+        mutableStateOf(currentConfig.customStartDateIso ?: today.minusDays(29).toString())
+    }
+    var endDateIso by remember(currentConfig) {
+        mutableStateOf(currentConfig.customEndDateIso ?: today.toString())
+    }
+    var pickingStartDate by remember { mutableStateOf(false) }
+    var pickingEndDate by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Editar Periodo de Evolución") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("Rango de tiempo", style = MaterialTheme.typography.labelLarge)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    EvolutionRangePreset.entries.forEach { p ->
+                        FilterChip(
+                            selected = preset == p,
+                            onClick = { preset = p },
+                            label = { Text(p.displayNameEs) }
+                        )
+                    }
+                }
+
+                if (preset == EvolutionRangePreset.CUSTOM_DATES) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.TrendingUp, null, tint = financeColors.income, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Ingresos", style = MaterialTheme.typography.labelMedium)
-                            }
-                            Text(
-                                text = summary.currentMonthIncomeInBase.format(),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = financeColors.income
-                            )
+                        OutlinedButton(
+                            onClick = { pickingStartDate = true },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Desde: $startDateIso", maxLines = 1, style = MaterialTheme.typography.labelSmall)
                         }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.TrendingDown, null, tint = financeColors.expense, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Gastos", style = MaterialTheme.typography.labelMedium)
-                            }
-                            Text(
-                                text = summary.currentMonthExpenseInBase.format(),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = financeColors.expense
-                            )
+                        OutlinedButton(
+                            onClick = { pickingEndDate = true },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Hasta: $endDateIso", maxLines = 1, style = MaterialTheme.typography.labelSmall)
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "Balance neto: ${summary.currentMonthNetCashFlowInBase.format(true)}",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
                 }
-            }
-        }
 
-        // 7. Category Breakdown Donut Chart
-        item(key = "category_donut") {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "Distribución por Categorías",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    CategoryDonutChart(
-                        slices = summary.categoryBreakdown.map {
-                            ChartCategorySliceUi(
-                                label = it.category.name,
-                                formattedAmount = it.amountInBase.format(),
-                                fraction = it.shareFraction,
-                                colorHex = it.category.colorHex
-                            )
-                        },
-                        centerLabel = summary.currentMonthExpenseInBase.format(),
-                        centerSubLabel = "Gastos"
-                    )
+                Text("Agrupar barras por", style = MaterialTheme.typography.labelLarge)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    EvolutionGroupingMode.entries.forEach { g ->
+                        FilterChip(
+                            selected = grouping == g,
+                            onClick = { grouping = g },
+                            label = { Text(g.displayNameEs) }
+                        )
+                    }
                 }
-            }
-        }
 
-        // 8. 6-Month Historical Cash Flow Bar Chart
-        item(key = "six_month_trend") {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "Evolución Últimos 6 Meses (${summary.baseCurrency.name})",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    MonthlyCashFlowBarChart(
-                        points = summary.sixMonthTrend.map {
-                            ChartMonthlyBarUi(
-                                monthLabel = it.labelEs,
-                                incomeMajor = it.incomeInBase.toMajorDouble(),
-                                expenseMajor = it.expenseInBase.toMajorDouble()
-                            )
-                        }
+                if (grouping == EvolutionGroupingMode.EVERY_N_DAYS) {
+                    OutlinedTextField(
+                        value = intervalDaysText,
+                        onValueChange = { intervalDaysText = it.filter { ch -> ch.isDigit() }.take(2) },
+                        label = { Text("Cada cuántos días (ej. 3, 5, 7, 15)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val interval = (intervalDaysText.toIntOrNull() ?: 7).coerceIn(1, 90)
+                    onSave(
+                        EvolutionChartConfig(
+                            preset = preset,
+                            customStartDateIso = if (preset == EvolutionRangePreset.CUSTOM_DATES) startDateIso else null,
+                            customEndDateIso = if (preset == EvolutionRangePreset.CUSTOM_DATES) endDateIso else null,
+                            groupingMode = grouping,
+                            intervalDays = interval
+                        )
+                    )
+                }
+            ) { Text("Aplicar") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancelar") }
         }
+    )
 
-        // 9. Recent Transactions Preview
-        if (summary.recentTransactions.isNotEmpty()) {
-            item(key = "recent_header") {
-                Text(
-                    text = "Últimos Movimientos",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
+    if (pickingStartDate) {
+        val initialMs = runCatching {
+            LocalDate.parse(startDateIso).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        }.getOrNull()
+        val pickerState = rememberDatePickerState(initialSelectedDateMillis = initialMs)
+        DatePickerDialog(
+            onDismissRequest = { pickingStartDate = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    pickerState.selectedDateMillis?.let { ms ->
+                        startDateIso = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate().toString()
+                    }
+                    pickingStartDate = false
+                }) { Text("Aceptar") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pickingStartDate = false }) { Text("Cancelar") }
             }
-            items(
-                items = summary.recentTransactions.take(6),
-                key = { it.id }
-            ) { tx ->
-                val acctName = state.accounts.firstOrNull { it.id == tx.accountId }?.name ?: "Cuenta"
-                val destName = tx.destinationAccountId?.let { dstId ->
-                    state.accounts.firstOrNull { it.id == dstId }?.name
-                }
-                val catName = tx.categoryId?.let { cId ->
-                    state.categories.firstOrNull { it.id == cId }?.name
-                }
-                TransactionRowCard(
-                    tx = tx,
-                    accountName = acctName,
-                    destinationAccountName = destName,
-                    categoryName = catName
-                )
+        ) {
+            DatePicker(state = pickerState)
+        }
+    }
+
+    if (pickingEndDate) {
+        val initialMs = runCatching {
+            LocalDate.parse(endDateIso).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        }.getOrNull()
+        val pickerState = rememberDatePickerState(initialSelectedDateMillis = initialMs)
+        DatePickerDialog(
+            onDismissRequest = { pickingEndDate = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    pickerState.selectedDateMillis?.let { ms ->
+                        endDateIso = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate().toString()
+                    }
+                    pickingEndDate = false
+                }) { Text("Aceptar") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pickingEndDate = false }) { Text("Cancelar") }
             }
+        ) {
+            DatePicker(state = pickerState)
         }
     }
 }
@@ -621,7 +999,7 @@ fun TransactionRowCard(
                     contentAlignment = Alignment.Center
                 ) {
                     val icon = when (tx.type) {
-                        TransactionType.INCOME -> Icons.Default.TrendingUp
+                        TransactionType.INCOME -> Icons.AutoMirrored.Filled.TrendingUp
                         TransactionType.TRANSFER -> Icons.Default.SwapHoriz
                         TransactionType.EXPENSE -> Icons.Default.CheckCircle
                     }
@@ -670,7 +1048,6 @@ fun TransactionRowCard(
                 }
             }
 
-            // Lifecycle, Deduplication & Note Badges
             val badges = buildList {
                 if (isReversed) add("COMPRA REVERSADA (Neto 0)" to financeColors.reversed)
                 if (isDeclined) add("RECHAZADA (Sin cargo)" to MaterialTheme.colorScheme.error)

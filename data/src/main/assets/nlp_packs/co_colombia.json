@@ -79,6 +79,10 @@
     "compra exitosa",
     "compra por",
     "compra app",
+    "compra .",
+    "compra:",
+    "aprobado(a)",
+    "transaccion aprobada",
     "pagaste",
     "pago exitoso",
     "pago aprobado",
@@ -146,17 +150,30 @@
       ]
     },
     {
-      "institutionKey": "davivienda",
-      "displayName": "Davivienda / DaviPlata",
+      "institutionKey": "daviplata",
+      "displayName": "DaviPlata",
       "knownPackages": [
-        "com.davivienda.daviviendaapp",
         "com.davivienda.daviplataapp"
       ],
       "textSignatures": [
-        "davivienda",
         "daviplata"
       ],
       "merchantPatterns": [
+        "(?i)\\b(?:lugar|establecimiento|comercio)\\s*[:.]?\\s*([A-Za-z0-9ÁÉÍÓÚÑáéíóúñ*._&/\\-\\s]{2,45}?)(?:\\s+hora\\b|\\s+tarjeta\\b|\\s+el\\s+\\d|\\.\\s*$|\\.$|$)",
+        "(?i)(?:en|a|de)\\s+([A-Za-z0-9ÁÉÍÓÚÑáéíóúñ*._&/\\-\\s]{2,45}?)(?:\\s+con\\s+|\\s+el\\s+\\d|\\.|$)"
+      ]
+    },
+    {
+      "institutionKey": "davivienda",
+      "displayName": "Davivienda",
+      "knownPackages": [
+        "com.davivienda.daviviendaapp"
+      ],
+      "textSignatures": [
+        "davivienda"
+      ],
+      "merchantPatterns": [
+        "(?i)\\b(?:lugar|establecimiento|comercio)\\s*[:.]?\\s*([A-Za-z0-9ÁÉÍÓÚÑáéíóúñ*._&/\\-\\s]{2,45}?)(?:\\s+hora\\b|\\s+tarjeta\\b|\\s+el\\s+\\d|\\.\\s*$|\\.$|$)",
         "(?i)(?:en|a)\\s+([A-Za-z0-9ÁÉÍÓÚÑáéíóúñ*._&/\\-\\s]{2,45}?)(?:\\s+con\\s+|\\s+el\\s+\\d|\\.|$)"
       ],
       "accountDigitsPatterns": [

@@ -22,7 +22,8 @@ data class FinancialInstitution(
     val smsSenders: List<String> = emptyList(),
     val routingMode: InstitutionRoutingMode = InstitutionRoutingMode.SUBACCOUNTS_WITH_SUGGESTIONS,
     val colorHex: Long = 0xFF1B6D4FL,
-    val iconKey: String = "bank"
+    val iconKey: String = "bank",
+    val sortOrder: Int = 0
 )
 
 @Serializable
@@ -47,7 +48,8 @@ data class Account(
     val initialBalanceMinor: Long = 0L,
     val creditLimitMinor: Long? = null,
     val colorHex: Long = 0xFF1B6D4FL,
-    val isArchived: Boolean = false
+    val isArchived: Boolean = false,
+    val sortOrder: Int = 0
 ) {
     val isSubAccount: Boolean get() = parentAccountId != null
     val isCreditCard: Boolean get() = type == AccountType.CREDIT_CARD
@@ -281,4 +283,53 @@ data class ExchangeRateQuote(
     val rate: Double,
     val provider: String,
     val fetchedAtEpochMillis: Long
+)
+
+@Serializable
+enum class DashboardWidgetId(val displayNameEs: String) {
+    BALANCE_HERO("Saldo Total"),
+    BANKS_GRID("Bancos y Cuentas"),
+    AUTO_CONTRIBUTIONS("Aportes Automáticos"),
+    CASH_FLOW("Flujo de Caja"),
+    EVOLUTION_CHART("Evolución"),
+    CATEGORY_DONUT("Distribución por Categorías"),
+    RECENT_TRANSACTIONS("Últimos Movimientos");
+
+    companion object {
+        val DEFAULT_ORDER: List<DashboardWidgetId> = listOf(
+            BALANCE_HERO,
+            BANKS_GRID,
+            AUTO_CONTRIBUTIONS,
+            CASH_FLOW,
+            EVOLUTION_CHART,
+            CATEGORY_DONUT,
+            RECENT_TRANSACTIONS
+        )
+    }
+}
+
+@Serializable
+enum class EvolutionRangePreset(val displayNameEs: String) {
+    LAST_7_DAYS("1 Semana"),
+    LAST_30_DAYS("1 Mes"),
+    LAST_3_MONTHS("3 Meses"),
+    LAST_6_MONTHS("6 Meses"),
+    CUSTOM_DATES("De fecha a fecha")
+}
+
+@Serializable
+enum class EvolutionGroupingMode(val displayNameEs: String) {
+    AUTO("Automático"),
+    DAILY("Por día"),
+    EVERY_N_DAYS("Cada N días"),
+    MONTHLY("Por mes")
+}
+
+@Serializable
+data class EvolutionChartConfig(
+    val preset: EvolutionRangePreset = EvolutionRangePreset.LAST_6_MONTHS,
+    val customStartDateIso: String? = null,
+    val customEndDateIso: String? = null,
+    val groupingMode: EvolutionGroupingMode = EvolutionGroupingMode.AUTO,
+    val intervalDays: Int = 7
 )

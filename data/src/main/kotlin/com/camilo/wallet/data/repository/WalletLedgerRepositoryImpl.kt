@@ -21,6 +21,7 @@ import com.camilo.wallet.domain.model.NotificationRecord
 import com.camilo.wallet.domain.nlp.BuiltInRulePacks
 import com.camilo.wallet.domain.nlp.CountryRulePack
 import com.camilo.wallet.domain.repository.LedgerBackupService
+import com.camilo.wallet.domain.repository.SettingsRepository
 import com.camilo.wallet.domain.repository.WalletLedgerRepository
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +37,7 @@ import kotlinx.serialization.json.Json
 class WalletLedgerRepositoryImpl(
     private val context: Context,
     private val dao: WalletDao,
+    private val settingsRepository: SettingsRepository,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : WalletLedgerRepository {
 
@@ -125,8 +127,85 @@ class WalletLedgerRepositoryImpl(
     override suspend fun upsertInstitution(institution: FinancialInstitution) =
         withContext(ioDispatcher) { dao.upsertInstitution(institution.toEntity()) }
 
+    override suspend fun deleteInstitution(institutionId: String, moveTransactionsToOtros: Boolean) =
+        withContext(ioDispatcher) {
+            ensureOtrosAccountExists()
+            val acctIds = dao.getAccounts().filter { it.institutionId == institutionId }.map { it.id }.toSet()
+            handleTransactionsForDeletedAccounts(acctIds, moveTransactionsToOtros)
+            dao.deleteSuggestionsByInstitution(institutionId)
+            dao.deleteAccountsByInstitution(institutionId)
+            dao.deleteInstitution(institutionId)
+        }
+
+    override suspend fun updateInstitutionsOrder(orderedInstitutionIds: List<String>) =
+        withContext(ioDispatcher) {
+            orderedInstitutionIds.forEachIndexed { index, id ->
+                dao.updateInstitutionSortOrder(id, index)
+            }
+        }
+
     override suspend fun upsertAccount(account: Account) =
         withContext(ioDispatcher) { dao.upsertAccount(account.toEntity()) }
+
+    override suspend fun deleteAccount(accountId: String, moveTransactionsToOtros: Boolean) =
+        withContext(ioDispatcher) {
+            if (accountId == DefaultCatalog.ACCT_OTROS_ID) return@withContext
+            ensureOtrosAccountExists()
+            val allAccounts = dao.getAccounts()
+            val targetIds = (setOf(accountId) + allAccounts.filter { it.parentAccountId == accountId }.map { it.id })
+            handleTransactionsForDeletedAccounts(targetIds, moveTransactionsToOtros)
+            targetIds.forEach { dao.deleteAccount(it) }
+        }
+
+    override suspend fun updateAccountsOrder(orderedAccountIds: List<String>) =
+        withContext(ioDispatcher) {
+            orderedAccountIds.forEachIndexed { index, id ->
+                dao.updateAccountSortOrder(id, index)
+            }
+        }
+
+    private suspend fun handleTransactionsForDeletedAccounts(
+        deletedAccountIds: Set<String>,
+        moveTransactionsToOtros: Boolean
+    ) {
+        if (deletedAccountIds.isEmpty()) return
+        val affectedTxs = dao.getTransactions().filter {
+            it.accountId in deletedAccountIds || it.destinationAccountId in deletedAccountIds
+        }
+        if (moveTransactionsToOtros) {
+            val updated = affectedTxs.map { tx ->
+                tx.copy(
+                    accountId = if (tx.accountId in deletedAccountIds) DefaultCatalog.ACCT_OTROS_ID else tx.accountId,
+                    institutionId = if (tx.accountId in deletedAccountIds) null else tx.institutionId,
+                    destinationAccountId = if (tx.destinationAccountId in deletedAccountIds) DefaultCatalog.ACCT_OTROS_ID else tx.destinationAccountId
+                )
+            }
+            if (updated.isNotEmpty()) dao.upsertTransactions(updated)
+        } else {
+            affectedTxs.forEach { dao.deleteTransaction(it.id) }
+        }
+        // Remove any auto-contribution rules pointing to deleted accounts
+        dao.getAutoContributionRules()
+            .filter { it.targetAccountId in deletedAccountIds || it.sourceAccountId in deletedAccountIds }
+            .forEach { dao.deleteAutoContributionRule(it.id) }
+    }
+
+    private suspend fun ensureOtrosAccountExists() {
+        val existing = dao.getAccounts().any { it.id == DefaultCatalog.ACCT_OTROS_ID }
+        if (!existing) {
+            dao.upsertAccount(
+                Account(
+                    id = DefaultCatalog.ACCT_OTROS_ID,
+                    institutionId = null,
+                    parentAccountId = null,
+                    name = "Otros",
+                    type = AccountType.GLOBAL_INSTITUTION,
+                    currency = CurrencyCode.COP,
+                    colorHex = DefaultCatalog.OTROS_COLOR_HEX
+                ).toEntity()
+            )
+        }
+    }
 
     override suspend fun upsertSubAccountSuggestion(suggestion: DiscoveredSubAccountSuggestion) =
         withContext(ioDispatcher) { dao.upsertSubAccountSuggestion(suggestion.toEntity()) }
@@ -205,28 +284,33 @@ class WalletLedgerRepositoryImpl(
             if (dao.getCategories().isEmpty()) {
                 dao.upsertCategories(DefaultCatalog.categories.map { it.toEntity() })
             }
-            if (dao.getInstitutions().isEmpty() && dao.getAccounts().isEmpty()) {
+            ensureOtrosAccountExists()
+
+            val alreadySeeded = settingsRepository.hasCompletedInitialSeed()
+            if (!alreadySeeded && dao.getInstitutions().isEmpty()) {
                 val instEntities = DefaultCatalog.defaultColombianInstitutions.map { it.toEntity() }
                 dao.upsertInstitutions(instEntities)
 
-                val defaultAccounts = DefaultCatalog.defaultColombianInstitutions.map { inst ->
+                val defaultAccounts = DefaultCatalog.defaultColombianInstitutions.mapIndexed { idx, inst ->
+                    val isWallet = inst.institutionKey in setOf("nequi", "daviplata")
                     Account(
                         id = "acct_global_${inst.institutionKey}",
                         institutionId = inst.id,
                         parentAccountId = null,
-                        name = if (inst.institutionKey == "nequi") "Nequi" else "${inst.name} (Global)",
-                        type = if (inst.institutionKey == "nequi") AccountType.DIGITAL_WALLET else AccountType.GLOBAL_INSTITUTION,
+                        name = if (isWallet) inst.name else "${inst.name} (Global)",
+                        type = if (isWallet) AccountType.DIGITAL_WALLET else AccountType.GLOBAL_INSTITUTION,
                         currency = CurrencyCode.COP,
-                        colorHex = inst.colorHex
+                        colorHex = inst.colorHex,
+                        sortOrder = idx
                     ).toEntity()
                 } + Account(
-                    id = "acct_cash_cop",
+                    id = DefaultCatalog.ACCT_CASH_COP_ID,
                     institutionId = null,
                     parentAccountId = null,
                     name = "Efectivo COP",
                     type = AccountType.CASH,
                     currency = CurrencyCode.COP,
-                    colorHex = 0xFF2E7D32L
+                    colorHex = DefaultCatalog.CASH_COLOR_HEX
                 ).toEntity()
 
                 dao.upsertAccounts(defaultAccounts)
@@ -271,6 +355,10 @@ class WalletLedgerRepositoryImpl(
                     )
                 }
                 dao.upsertMonitoredApps(defaultApps)
+                settingsRepository.markInitialSeedCompleted()
+            } else if (!alreadySeeded) {
+                // Existing install upgraded -> mark seeded so deleted default banks never re-appear!
+                settingsRepository.markInitialSeedCompleted()
             }
         }
     }

@@ -111,6 +111,10 @@ object BuiltInRulePacks {
             "compra exitosa",
             "compra por",
             "compra app",
+            "compra .",
+            "compra:",
+            "aprobado(a)",
+            "transaccion aprobada",
             "pagaste",
             "pago exitoso",
             "pago aprobado",
@@ -161,11 +165,22 @@ object BuiltInRulePacks {
                 )
             ),
             InstitutionNlpSpec(
-                institutionKey = "davivienda",
-                displayName = "Davivienda / DaviPlata",
-                knownPackages = listOf("com.davivienda.daviviendaapp", "com.davivienda.daviplataapp"),
-                textSignatures = listOf("davivienda", "daviplata"),
+                institutionKey = "daviplata",
+                displayName = "DaviPlata",
+                knownPackages = listOf("com.davivienda.daviplataapp"),
+                textSignatures = listOf("daviplata"),
                 merchantPatterns = listOf(
+                    """(?i)\b(?:lugar|establecimiento|comercio)\s*[:.]?\s*([A-Za-z0-9ÁÉÍÓÚÑáéíóúñ*._&/\-\s]{2,45}?)(?:\s+hora\b|\s+tarjeta\b|\s+el\s+\d|\.\s*$|\.$|$)""",
+                    """(?i)(?:en|a|de)\s+([A-Za-z0-9ÁÉÍÓÚÑáéíóúñ*._&/\-\s]{2,45}?)(?:\s+con\s+|\s+el\s+\d|\.|$)"""
+                )
+            ),
+            InstitutionNlpSpec(
+                institutionKey = "davivienda",
+                displayName = "Davivienda",
+                knownPackages = listOf("com.davivienda.daviviendaapp"),
+                textSignatures = listOf("davivienda"),
+                merchantPatterns = listOf(
+                    """(?i)\b(?:lugar|establecimiento|comercio)\s*[:.]?\s*([A-Za-z0-9ÁÉÍÓÚÑáéíóúñ*._&/\-\s]{2,45}?)(?:\s+hora\b|\s+tarjeta\b|\s+el\s+\d|\.\s*$|\.$|$)""",
                     """(?i)(?:en|a)\s+([A-Za-z0-9ÁÉÍÓÚÑáéíóúñ*._&/\-\s]{2,45}?)(?:\s+con\s+|\s+el\s+\d|\.|$)"""
                 ),
                 accountDigitsPatterns = listOf(

@@ -19,7 +19,8 @@ data class InstitutionEntity(
     val smsSendersPipe: String,
     val routingMode: String,
     val colorHex: Long,
-    val iconKey: String
+    val iconKey: String,
+    val sortOrder: Int = 0
 )
 
 @Entity(tableName = "accounts")
@@ -34,7 +35,8 @@ data class AccountEntity(
     val initialBalanceMinor: Long,
     val creditLimitMinor: Long?,
     val colorHex: Long,
-    val isArchived: Boolean
+    val isArchived: Boolean,
+    val sortOrder: Int = 0
 )
 
 @Entity(tableName = "sub_account_suggestions")
@@ -177,10 +179,10 @@ data class ExchangeRateEntity(
 
 @Dao
 interface WalletDao {
-    @Query("SELECT * FROM institutions ORDER BY name ASC")
+    @Query("SELECT * FROM institutions ORDER BY sortOrder ASC, name ASC")
     fun observeInstitutions(): Flow<List<InstitutionEntity>>
 
-    @Query("SELECT * FROM institutions ORDER BY name ASC")
+    @Query("SELECT * FROM institutions ORDER BY sortOrder ASC, name ASC")
     suspend fun getInstitutions(): List<InstitutionEntity>
 
     @Upsert
@@ -189,10 +191,16 @@ interface WalletDao {
     @Upsert
     suspend fun upsertInstitutions(entities: List<InstitutionEntity>)
 
-    @Query("SELECT * FROM accounts ORDER BY isArchived ASC, name ASC")
+    @Query("DELETE FROM institutions WHERE id = :institutionId")
+    suspend fun deleteInstitution(institutionId: String)
+
+    @Query("UPDATE institutions SET sortOrder = :sortOrder WHERE id = :institutionId")
+    suspend fun updateInstitutionSortOrder(institutionId: String, sortOrder: Int)
+
+    @Query("SELECT * FROM accounts ORDER BY isArchived ASC, sortOrder ASC, name ASC")
     fun observeAccounts(): Flow<List<AccountEntity>>
 
-    @Query("SELECT * FROM accounts")
+    @Query("SELECT * FROM accounts ORDER BY sortOrder ASC, name ASC")
     suspend fun getAccounts(): List<AccountEntity>
 
     @Upsert
@@ -200,6 +208,15 @@ interface WalletDao {
 
     @Upsert
     suspend fun upsertAccounts(entities: List<AccountEntity>)
+
+    @Query("DELETE FROM accounts WHERE id = :accountId")
+    suspend fun deleteAccount(accountId: String)
+
+    @Query("DELETE FROM accounts WHERE institutionId = :institutionId")
+    suspend fun deleteAccountsByInstitution(institutionId: String)
+
+    @Query("UPDATE accounts SET sortOrder = :sortOrder WHERE id = :accountId")
+    suspend fun updateAccountSortOrder(accountId: String, sortOrder: Int)
 
     @Query("SELECT * FROM sub_account_suggestions ORDER BY firstSeenEpochMillis DESC")
     fun observeSubAccountSuggestions(): Flow<List<SubAccountSuggestionEntity>>
@@ -209,6 +226,9 @@ interface WalletDao {
 
     @Upsert
     suspend fun upsertSubAccountSuggestion(entity: SubAccountSuggestionEntity)
+
+    @Query("DELETE FROM sub_account_suggestions WHERE institutionId = :institutionId")
+    suspend fun deleteSuggestionsByInstitution(institutionId: String)
 
     @Query("SELECT * FROM categories")
     fun observeCategories(): Flow<List<CategoryEntity>>
@@ -249,7 +269,7 @@ interface WalletDao {
     @Upsert
     suspend fun upsertNotifications(entities: List<NotificationRecordEntity>)
 
-    @Query("SELECT * FROM monitored_apps ORDER BY isEnabled DESC, isLikelyFinancialOrSms DESC, displayName ASC")
+    @Query("SELECT * FROM monitored_apps ORDER BY displayName COLLATE NOCASE ASC")
     fun observeMonitoredApps(): Flow<List<MonitoredAppEntity>>
 
     @Query("SELECT * FROM monitored_apps")
@@ -315,7 +335,7 @@ interface WalletDao {
         ExchangeRateEntity::class,
         AutoContributionRuleEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class WalletDatabase : RoomDatabase() {
@@ -359,13 +379,50 @@ abstract class WalletDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE institutions ADD COLUMN sortOrder INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE accounts ADD COLUMN sortOrder INTEGER NOT NULL DEFAULT 0")
+                // Give Bancolombia top default priority if present
+                db.execSQL("UPDATE institutions SET sortOrder = 0 WHERE institutionKey = 'bancolombia'")
+                db.execSQL("UPDATE institutions SET sortOrder = 1 WHERE institutionKey = 'davivienda'")
+                db.execSQL("UPDATE institutions SET sortOrder = 2 WHERE institutionKey = 'nu_co'")
+                db.execSQL("UPDATE institutions SET sortOrder = 3 WHERE institutionKey = 'lulo'")
+                db.execSQL("UPDATE institutions SET sortOrder = 4 WHERE institutionKey = 'daviplata'")
+                db.execSQL("UPDATE institutions SET sortOrder = 5 WHERE institutionKey = 'nequi'")
+                // Split existing "Davivienda / DaviPlata" cleanly into "Davivienda" and update monitored app labels
+                db.execSQL(
+                    """
+                    UPDATE institutions
+                    SET name = 'Davivienda',
+                        linkedPackagesPipe = 'com.davivienda.daviviendaapp',
+                        smsSendersPipe = '85888|898999|davivienda'
+                    WHERE id = 'inst_davivienda' AND name LIKE '%DaviPlata%'
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    UPDATE accounts
+                    SET name = 'Davivienda (Global)'
+                    WHERE institutionId = 'inst_davivienda' AND name LIKE '%DaviPlata%'
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "UPDATE monitored_apps SET displayName = 'Davivienda' WHERE packageName = 'com.davivienda.daviviendaapp'"
+                )
+                db.execSQL(
+                    "UPDATE monitored_apps SET displayName = 'DaviPlata', linkedInstitutionId = 'inst_daviplata' WHERE packageName = 'com.davivienda.daviplataapp'"
+                )
+            }
+        }
+
         fun create(context: android.content.Context): WalletDatabase {
             return androidx.room.Room.databaseBuilder(
                 context,
                 WalletDatabase::class.java,
                 "custom_wallet_ledger.db"
             )
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
         }

@@ -34,7 +34,7 @@ val appModule = module {
     // Repositories & Platform Services
     single<SettingsRepository> { SettingsRepositoryImpl(androidContext()) }
     single<ExchangeRateRepository> { ExchangeRateRepositoryImpl(get(), get()) }
-    single<WalletLedgerRepository> { WalletLedgerRepositoryImpl(androidContext(), get()) }
+    single<WalletLedgerRepository> { WalletLedgerRepositoryImpl(androidContext(), get(), get()) }
     single<LedgerBackupService> { LedgerBackupServiceImpl(get()) }
     single<InstalledAppsProvider> { InstalledAppsProviderImpl(androidContext()) }
 

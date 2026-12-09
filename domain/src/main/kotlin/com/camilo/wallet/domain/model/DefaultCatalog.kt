@@ -19,6 +19,11 @@ object DefaultCatalog {
     const val CAT_INVESTMENTS = "cat_investments"
     const val CAT_OTHER_INCOME = "cat_other_income"
 
+    const val ACCT_OTROS_ID = "acct_otros_unassigned"
+    const val ACCT_CASH_COP_ID = "acct_cash_cop"
+    const val OTROS_COLOR_HEX = 0xFF607D8BL
+    const val CASH_COLOR_HEX = 0xFF2E7D32L
+
     val categories: List<Category> = listOf(
         Category(
             id = CAT_GROCERIES,
@@ -186,18 +191,20 @@ object DefaultCatalog {
             smsSenders = listOf("85594", "891333", "891602", "87400", "bancolombia"),
             routingMode = InstitutionRoutingMode.SUBACCOUNTS_WITH_SUGGESTIONS,
             colorHex = 0xFFF5B800L,
-            iconKey = "bank"
+            iconKey = "bank",
+            sortOrder = 0
         ),
         FinancialInstitution(
-            id = "inst_nequi",
-            institutionKey = "nequi",
-            name = "Nequi",
+            id = "inst_davivienda",
+            institutionKey = "davivienda",
+            name = "Davivienda",
             countryCode = "CO",
-            linkedPackageNames = listOf("com.nequi.MobileApp"),
-            smsSenders = listOf("85954", "nequi"),
-            routingMode = InstitutionRoutingMode.GLOBAL_ONLY,
-            colorHex = 0xFF7B1FA2L,
-            iconKey = "wallet"
+            linkedPackageNames = listOf("com.davivienda.daviviendaapp"),
+            smsSenders = listOf("85888", "898999", "davivienda"),
+            routingMode = InstitutionRoutingMode.SUBACCOUNTS_WITH_SUGGESTIONS,
+            colorHex = 0xFFD32F2FL,
+            iconKey = "bank",
+            sortOrder = 1
         ),
         FinancialInstitution(
             id = "inst_nu_co",
@@ -208,18 +215,8 @@ object DefaultCatalog {
             smsSenders = listOf("nu"),
             routingMode = InstitutionRoutingMode.SUBACCOUNTS_WITH_SUGGESTIONS,
             colorHex = 0xFF820AD1L,
-            iconKey = "credit_card"
-        ),
-        FinancialInstitution(
-            id = "inst_davivienda",
-            institutionKey = "davivienda",
-            name = "Davivienda / DaviPlata",
-            countryCode = "CO",
-            linkedPackageNames = listOf("com.davivienda.daviviendaapp", "com.davivienda.daviplataapp"),
-            smsSenders = listOf("85888", "898999", "davivienda", "daviplata"),
-            routingMode = InstitutionRoutingMode.SUBACCOUNTS_WITH_SUGGESTIONS,
-            colorHex = 0xFFD32F2FL,
-            iconKey = "bank"
+            iconKey = "credit_card",
+            sortOrder = 2
         ),
         FinancialInstitution(
             id = "inst_lulo",
@@ -230,7 +227,79 @@ object DefaultCatalog {
             smsSenders = listOf("lulo"),
             routingMode = InstitutionRoutingMode.SUBACCOUNTS_WITH_SUGGESTIONS,
             colorHex = 0xFF00ACC1L,
+            iconKey = "bank",
+            sortOrder = 3
+        ),
+        FinancialInstitution(
+            id = "inst_daviplata",
+            institutionKey = "daviplata",
+            name = "DaviPlata",
+            countryCode = "CO",
+            linkedPackageNames = listOf("com.davivienda.daviplataapp"),
+            smsSenders = listOf("daviplata"),
+            routingMode = InstitutionRoutingMode.GLOBAL_ONLY,
+            colorHex = 0xFFE53935L,
+            iconKey = "wallet",
+            sortOrder = 4
+        ),
+        FinancialInstitution(
+            id = "inst_nequi",
+            institutionKey = "nequi",
+            name = "Nequi",
+            countryCode = "CO",
+            linkedPackageNames = listOf("com.nequi.MobileApp"),
+            smsSenders = listOf("85954", "nequi"),
+            routingMode = InstitutionRoutingMode.GLOBAL_ONLY,
+            colorHex = 0xFF7B1FA2L,
+            iconKey = "wallet",
+            sortOrder = 5
+        )
+    )
+
+    val bankPresetsCatalog: List<FinancialInstitution> = defaultColombianInstitutions + listOf(
+        FinancialInstitution(
+            id = "inst_bbva",
+            institutionKey = "bbva_co",
+            name = "BBVA",
+            countryCode = "CO",
+            linkedPackageNames = listOf("com.bbva.bbvacontigo", "co.com.bbva.mb"),
+            smsSenders = listOf("bbva"),
+            routingMode = InstitutionRoutingMode.SUBACCOUNTS_WITH_SUGGESTIONS,
+            colorHex = 0xFF1565C0L,
             iconKey = "bank"
+        ),
+        FinancialInstitution(
+            id = "inst_bogota",
+            institutionKey = "banco_bogota",
+            name = "Banco de Bogotá",
+            countryCode = "CO",
+            linkedPackageNames = listOf("com.bancodebogota.bancamovil"),
+            smsSenders = listOf("banco de bogota", "bdb"),
+            routingMode = InstitutionRoutingMode.SUBACCOUNTS_WITH_SUGGESTIONS,
+            colorHex = 0xFF0D47A1L,
+            iconKey = "bank"
+        ),
+        FinancialInstitution(
+            id = "inst_colpatria",
+            institutionKey = "colpatria",
+            name = "Scotiabank Colpatria",
+            countryCode = "CO",
+            linkedPackageNames = listOf("com.scotiabank.colpatria"),
+            smsSenders = listOf("colpatria", "scotiabank"),
+            routingMode = InstitutionRoutingMode.SUBACCOUNTS_WITH_SUGGESTIONS,
+            colorHex = 0xFFC62828L,
+            iconKey = "bank"
+        ),
+        FinancialInstitution(
+            id = "inst_rappipay",
+            institutionKey = "rappipay",
+            name = "RappiPay",
+            countryCode = "CO",
+            linkedPackageNames = listOf("com.grability.rappi"),
+            smsSenders = listOf("rappipay", "rappicard"),
+            routingMode = InstitutionRoutingMode.SUBACCOUNTS_WITH_SUGGESTIONS,
+            colorHex = 0xFFFF5722L,
+            iconKey = "credit_card"
         )
     )
 }

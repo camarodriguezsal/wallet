@@ -6,6 +6,9 @@ import com.camilo.wallet.domain.model.Account
 import com.camilo.wallet.domain.model.AutoContributionRule
 import com.camilo.wallet.domain.model.Category
 import com.camilo.wallet.domain.model.DiscoveredSubAccountSuggestion
+import com.camilo.wallet.domain.model.EvolutionChartConfig
+import com.camilo.wallet.domain.model.EvolutionGroupingMode
+import com.camilo.wallet.domain.model.EvolutionRangePreset
 import com.camilo.wallet.domain.model.ExchangeRateQuote
 import com.camilo.wallet.domain.model.FinancialInstitution
 import com.camilo.wallet.domain.model.LedgerTransaction
@@ -18,7 +21,9 @@ import com.camilo.wallet.domain.repository.SettingsRepository
 import com.camilo.wallet.domain.repository.WalletLedgerRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import java.time.LocalDate
 import java.time.YearMonth
+import java.time.temporal.ChronoUnit
 
 data class AccountBalanceOverview(
     val account: Account,
@@ -31,7 +36,8 @@ data class InstitutionBalanceGroup(
     val groupTitle: String,
     val totalInBaseCurrency: Money,
     val globalAccount: AccountBalanceOverview?,
-    val subAccounts: List<AccountBalanceOverview>
+    val subAccounts: List<AccountBalanceOverview>,
+    val accentColorHex: Long = 0xFF607D8BL
 )
 
 data class CategorySpendSlice(
@@ -63,7 +69,9 @@ data class DashboardSummary(
     val pendingSubAccountSuggestions: List<DiscoveredSubAccountSuggestion>,
     val recentTransactions: List<LedgerTransaction>,
     val latestFxProviderLabel: String,
-    val activeAutoContributionRules: List<AutoContributionRule> = emptyList()
+    val activeAutoContributionRules: List<AutoContributionRule> = emptyList(),
+    val evolutionConfig: EvolutionChartConfig = EvolutionChartConfig(),
+    val evolutionSubtitleEs: String = "Últimos 6 meses"
 )
 
 class ObserveDashboardSummaryUseCase(
@@ -96,8 +104,9 @@ class ObserveDashboardSummaryUseCase(
         return combine(
             coreFlow,
             auxFlow,
-            ledgerRepository.observeAutoContributionRules()
-        ) { core, aux, autoRules ->
+            ledgerRepository.observeAutoContributionRules(),
+            settingsRepository.observeEvolutionChartConfig()
+        ) { core, aux, autoRules, evolutionConfig ->
             buildSummary(
                 institutions = core.first,
                 accounts = core.second.filter { !it.isArchived },
@@ -108,6 +117,7 @@ class ObserveDashboardSummaryUseCase(
                 baseCurrency = aux.third,
                 cachedRates = aux.fourth,
                 autoContributionRules = autoRules.filter { it.isEnabled },
+                evolutionConfig = evolutionConfig,
                 referenceYearMonth = referenceYearMonth
             )
         }
@@ -123,7 +133,9 @@ class ObserveDashboardSummaryUseCase(
         baseCurrency: CurrencyCode,
         cachedRates: List<ExchangeRateQuote>,
         autoContributionRules: List<AutoContributionRule> = emptyList(),
-        referenceYearMonth: YearMonth = YearMonth.now()
+        evolutionConfig: EvolutionChartConfig = EvolutionChartConfig(),
+        referenceYearMonth: YearMonth = YearMonth.now(),
+        referenceDate: LocalDate = LocalDate.now()
     ): DashboardSummary {
         val approvedTxs = transactions.filter { it.lifecycleStatus == TransactionLifecycleStatus.APPROVED }
 
@@ -171,33 +183,90 @@ class ObserveDashboardSummaryUseCase(
         }
 
         val totalNetWorthMinor = accountOverviews.sumOf { it.convertedBaseBalance.amountMinor }
+        // Liquidez = only positive balances available in non-credit-card accounts
         val liquidMinor = accountOverviews
-            .filter { !it.account.isCreditCard }
+            .filter { !it.account.isCreditCard && it.convertedBaseBalance.amountMinor > 0L }
             .sumOf { it.convertedBaseBalance.amountMinor }
+        // Deuda = absolute sum of ALL negative account balances (credit cards + accounts in negative)
         val creditDebtMinor = accountOverviews
-            .filter { it.account.isCreditCard && it.convertedBaseBalance.amountMinor < 0L }
+            .filter { it.convertedBaseBalance.amountMinor < 0L }
             .sumOf { -it.convertedBaseBalance.amountMinor }
 
-        // 2. Group hierarchically by Institution (Global Account + Sub-Accounts/Cards) + Standalone Accounts
+        // 2. Group hierarchically by Institution (Global Account + Sub-Accounts/Cards) + Standalone / Otros
         val institutionsById = institutions.associateBy { it.id }
         val groupedByInst = accountOverviews.groupBy { it.account.institutionId }
         val institutionGroups = mutableListOf<InstitutionBalanceGroup>()
 
         for ((instId, overviews) in groupedByInst) {
-            val inst = instId?.let { institutionsById[it] }
-            val globalOverview = overviews.firstOrNull { it.account.parentAccountId == null }
-            val subOverviews = overviews.filter { it.idOrNull() != globalOverview?.account?.id }
-            val groupTotalMinor = overviews.sumOf { it.convertedBaseBalance.amountMinor }
-            institutionGroups.add(
-                InstitutionBalanceGroup(
-                    institution = inst,
-                    groupTitle = inst?.name ?: "Efectivo y Otras Cuentas",
-                    totalInBaseCurrency = Money(groupTotalMinor, baseCurrency),
-                    globalAccount = globalOverview,
-                    subAccounts = subOverviews
+            if (instId != null) {
+                val inst = institutionsById[instId]
+                val globalOverview = overviews.firstOrNull { it.account.parentAccountId == null }
+                val subOverviews = overviews
+                    .filter { it.idOrNull() != globalOverview?.account?.id }
+                    .sortedWith(compareBy<AccountBalanceOverview> { it.account.sortOrder }.thenBy { it.account.name.lowercase() })
+                val groupTotalMinor = overviews.sumOf { it.convertedBaseBalance.amountMinor }
+                institutionGroups.add(
+                    InstitutionBalanceGroup(
+                        institution = inst,
+                        groupTitle = inst?.name ?: "Otros",
+                        totalInBaseCurrency = Money(groupTotalMinor, baseCurrency),
+                        globalAccount = globalOverview,
+                        subAccounts = subOverviews,
+                        accentColorHex = inst?.colorHex ?: globalOverview?.account?.colorHex
+                            ?: com.camilo.wallet.domain.model.DefaultCatalog.OTROS_COLOR_HEX
+                    )
                 )
-            )
+            } else {
+                // Separate dedicated "Otros" bucket from Cash / other standalone accounts cleanly
+                val cashOverviews = overviews.filter {
+                    it.account.type == com.camilo.wallet.domain.model.AccountType.CASH &&
+                        it.account.id != com.camilo.wallet.domain.model.DefaultCatalog.ACCT_OTROS_ID
+                }.sortedWith(compareBy<AccountBalanceOverview> { it.account.sortOrder }.thenBy { it.account.name.lowercase() })
+                val otrosOverviews = overviews.filter { it !in cashOverviews }
+                    .sortedWith(compareBy<AccountBalanceOverview> { it.account.sortOrder }.thenBy { it.account.name.lowercase() })
+
+                if (cashOverviews.isNotEmpty()) {
+                    val cashTotal = cashOverviews.sumOf { it.convertedBaseBalance.amountMinor }
+                    institutionGroups.add(
+                        InstitutionBalanceGroup(
+                            institution = null,
+                            groupTitle = "Efectivo",
+                            totalInBaseCurrency = Money(cashTotal, baseCurrency),
+                            globalAccount = cashOverviews.first(),
+                            subAccounts = cashOverviews.drop(1),
+                            accentColorHex = cashOverviews.first().account.colorHex
+                        )
+                    )
+                }
+
+                if (otrosOverviews.isNotEmpty()) {
+                    val otrosTotal = otrosOverviews.sumOf { it.convertedBaseBalance.amountMinor }
+                    val mainOtros = otrosOverviews.firstOrNull {
+                        it.account.id == com.camilo.wallet.domain.model.DefaultCatalog.ACCT_OTROS_ID
+                    } ?: otrosOverviews.first()
+                    institutionGroups.add(
+                        InstitutionBalanceGroup(
+                            institution = null,
+                            groupTitle = "Otros",
+                            totalInBaseCurrency = Money(otrosTotal, baseCurrency),
+                            globalAccount = mainOtros,
+                            subAccounts = otrosOverviews.filter { it.account.id != mainOtros.account.id },
+                            accentColorHex = com.camilo.wallet.domain.model.DefaultCatalog.OTROS_COLOR_HEX
+                        )
+                    )
+                }
+            }
         }
+
+        val sortedInstitutionGroups = institutionGroups.sortedWith(
+            compareBy<InstitutionBalanceGroup> { group ->
+                when {
+                    group.institution != null -> group.institution.sortOrder
+                    group.groupTitle == "Efectivo" -> 10_000
+                    else -> 20_000
+                }
+            }.thenBy { it.groupTitle.lowercase() }
+        )
 
         // 3. Convert each transaction dynamically to Base Currency using its historical transaction date!
         fun txAmountInBase(tx: LedgerTransaction): Money {
@@ -240,21 +309,15 @@ class ObserveDashboardSummaryUseCase(
             }
             .sortedByDescending { it.amountInBase.amountMinor }
 
-        // 5. Six-month historical cash flow trend
-        val monthNamesEs = listOf("Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic")
-        val sixMonthTrend = (5 downTo 0).map { offset ->
-            val ym = referenceYearMonth.minusMonths(offset.toLong())
-            val prefix = ym.toString()
-            val ymTxs = approvedTxs.filter { it.dateIso.startsWith(prefix) }
-            val inc = ymTxs.filter { it.type == TransactionType.INCOME }.sumOf { txAmountInBase(it).amountMinor }
-            val exp = ymTxs.filter { it.type == TransactionType.EXPENSE }.sumOf { txAmountInBase(it).amountMinor }
-            MonthlyTrendPoint(
-                yearMonth = prefix,
-                labelEs = monthNamesEs[ym.monthValue - 1],
-                incomeInBase = Money(inc, baseCurrency),
-                expenseInBase = Money(exp, baseCurrency)
-            )
-        }
+        // 5. Dynamic Evolution Trend (1 week, 1 month, 3/6 months, custom start..end, or every N days!)
+        val (evolutionPoints, evolutionSubtitle) = buildEvolutionTrend(
+            approvedTxs = approvedTxs,
+            config = evolutionConfig,
+            baseCurrency = baseCurrency,
+            referenceYearMonth = referenceYearMonth,
+            referenceDate = referenceDate,
+            txAmountInBase = ::txAmountInBase
+        )
 
         val latestProvider = cachedRates.maxByOrNull { it.fetchedAtEpochMillis }?.provider ?: "Tasas locales de referencia"
 
@@ -266,15 +329,141 @@ class ObserveDashboardSummaryUseCase(
             currentMonthIncomeInBase = Money(monthIncomeMinor, baseCurrency),
             currentMonthExpenseInBase = Money(monthExpenseMinor, baseCurrency),
             currentMonthNetCashFlowInBase = Money(monthIncomeMinor - monthExpenseMinor, baseCurrency),
-            institutionGroups = institutionGroups,
+            institutionGroups = sortedInstitutionGroups,
             categoryBreakdown = categoryBreakdown,
-            sixMonthTrend = sixMonthTrend,
+            sixMonthTrend = evolutionPoints,
             pendingReviewNotifications = pendingNotifs.sortedByDescending { it.postedAtEpochMillis },
             pendingSubAccountSuggestions = suggestions.sortedByDescending { it.firstSeenEpochMillis },
             recentTransactions = transactions.sortedByDescending { it.timestampEpochMillis }.take(30),
             latestFxProviderLabel = latestProvider,
-            activeAutoContributionRules = autoContributionRules
+            activeAutoContributionRules = autoContributionRules,
+            evolutionConfig = evolutionConfig,
+            evolutionSubtitleEs = evolutionSubtitle
         )
+    }
+
+    private fun buildEvolutionTrend(
+        approvedTxs: List<LedgerTransaction>,
+        config: EvolutionChartConfig,
+        baseCurrency: CurrencyCode,
+        referenceYearMonth: YearMonth,
+        referenceDate: LocalDate,
+        txAmountInBase: (LedgerTransaction) -> Money
+    ): Pair<List<MonthlyTrendPoint>, String> {
+        val monthNamesEs = listOf("Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic")
+
+        val rawRange: Pair<LocalDate, LocalDate> = when (config.preset) {
+            EvolutionRangePreset.LAST_7_DAYS -> referenceDate.minusDays(6) to referenceDate
+            EvolutionRangePreset.LAST_30_DAYS -> referenceDate.minusDays(29) to referenceDate
+            EvolutionRangePreset.LAST_3_MONTHS -> referenceYearMonth.minusMonths(2).atDay(1) to referenceDate
+            EvolutionRangePreset.LAST_6_MONTHS -> referenceYearMonth.minusMonths(5).atDay(1) to referenceDate
+            EvolutionRangePreset.CUSTOM_DATES -> {
+                val start = config.customStartDateIso?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                    ?: referenceDate.minusDays(29)
+                val end = config.customEndDateIso?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                    ?: referenceDate
+                if (start.isAfter(end)) end to start else start to end
+            }
+        }
+        val startDate = rawRange.first
+        val endDate = rawRange.second
+        val totalDays = ChronoUnit.DAYS.between(startDate, endDate).coerceAtLeast(0L) + 1L
+
+        val effectiveMode = when (config.groupingMode) {
+            EvolutionGroupingMode.AUTO -> when {
+                config.preset == EvolutionRangePreset.LAST_6_MONTHS ||
+                    config.preset == EvolutionRangePreset.LAST_3_MONTHS ||
+                    totalDays > 65L -> EvolutionGroupingMode.MONTHLY
+                totalDays <= 10L -> EvolutionGroupingMode.DAILY
+                else -> EvolutionGroupingMode.EVERY_N_DAYS
+            }
+            else -> config.groupingMode
+        }
+
+        val effectiveStepDays = when (effectiveMode) {
+            EvolutionGroupingMode.DAILY -> 1
+            EvolutionGroupingMode.EVERY_N_DAYS -> {
+                if (config.groupingMode == EvolutionGroupingMode.AUTO) 7
+                else config.intervalDays.coerceIn(1, 90)
+            }
+            else -> 30
+        }
+
+        val parsedTxs = approvedTxs.mapNotNull { tx ->
+            val d = runCatching { LocalDate.parse(tx.dateIso) }.getOrNull() ?: return@mapNotNull null
+            d to tx
+        }
+
+        val points = mutableListOf<MonthlyTrendPoint>()
+        if (effectiveMode == EvolutionGroupingMode.MONTHLY) {
+            var ym = YearMonth.from(startDate)
+            val endYm = YearMonth.from(endDate)
+            var safety = 0
+            while (!ym.isAfter(endYm) && safety < 24) {
+                safety++
+                val prefix = ym.toString()
+                val ymTxs = approvedTxs.filter { it.dateIso.startsWith(prefix) }
+                val inc = ymTxs.filter { it.type == TransactionType.INCOME }.sumOf { txAmountInBase(it).amountMinor }
+                val exp = ymTxs.filter { it.type == TransactionType.EXPENSE }.sumOf { txAmountInBase(it).amountMinor }
+                points.add(
+                    MonthlyTrendPoint(
+                        yearMonth = prefix,
+                        labelEs = monthNamesEs[ym.monthValue - 1],
+                        incomeInBase = Money(inc, baseCurrency),
+                        expenseInBase = Money(exp, baseCurrency)
+                    )
+                )
+                ym = ym.plusMonths(1)
+            }
+        } else {
+            var cursor = startDate
+            var safety = 0
+            while (!cursor.isAfter(endDate) && safety < 62) {
+                safety++
+                val bucketEnd = cursor.plusDays((effectiveStepDays - 1).toLong()).let {
+                    if (it.isAfter(endDate)) endDate else it
+                }
+                val bucketTxs = parsedTxs.filter { (d, _) -> !d.isBefore(cursor) && !d.isAfter(bucketEnd) }
+                val inc = bucketTxs.filter { (_, tx) -> tx.type == TransactionType.INCOME }
+                    .sumOf { (_, tx) -> txAmountInBase(tx).amountMinor }
+                val exp = bucketTxs.filter { (_, tx) -> tx.type == TransactionType.EXPENSE }
+                    .sumOf { (_, tx) -> txAmountInBase(tx).amountMinor }
+
+                val label = if (cursor == bucketEnd) {
+                    "${cursor.dayOfMonth} ${monthNamesEs[cursor.monthValue - 1]}"
+                } else if (cursor.monthValue == bucketEnd.monthValue) {
+                    "${cursor.dayOfMonth}-${bucketEnd.dayOfMonth} ${monthNamesEs[cursor.monthValue - 1]}"
+                } else {
+                    "${cursor.dayOfMonth}/${cursor.monthValue}-${bucketEnd.dayOfMonth}/${bucketEnd.monthValue}"
+                }
+
+                points.add(
+                    MonthlyTrendPoint(
+                        yearMonth = cursor.toString(),
+                        labelEs = label,
+                        incomeInBase = Money(inc, baseCurrency),
+                        expenseInBase = Money(exp, baseCurrency)
+                    )
+                )
+                cursor = bucketEnd.plusDays(1)
+            }
+        }
+
+        val rangeLabel = when (config.preset) {
+            EvolutionRangePreset.LAST_7_DAYS -> "Última semana"
+            EvolutionRangePreset.LAST_30_DAYS -> "Último mes"
+            EvolutionRangePreset.LAST_3_MONTHS -> "Últimos 3 meses"
+            EvolutionRangePreset.LAST_6_MONTHS -> "Últimos 6 meses"
+            EvolutionRangePreset.CUSTOM_DATES -> "$startDate a $endDate"
+        }
+        val groupLabel = when (effectiveMode) {
+            EvolutionGroupingMode.DAILY -> "Diario"
+            EvolutionGroupingMode.EVERY_N_DAYS -> "Cada $effectiveStepDays días"
+            EvolutionGroupingMode.MONTHLY -> "Mensual"
+            EvolutionGroupingMode.AUTO -> ""
+        }
+        val subtitle = if (groupLabel.isNotBlank()) "$rangeLabel • $groupLabel" else rangeLabel
+        return points to subtitle
     }
 
     private fun AccountBalanceOverview.idOrNull(): String = account.id

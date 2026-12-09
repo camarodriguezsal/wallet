@@ -5,8 +5,10 @@ import com.camilo.wallet.domain.model.Account
 import com.camilo.wallet.domain.model.AccountType
 import com.camilo.wallet.domain.model.AutoContributionRule
 import com.camilo.wallet.domain.model.Category
+import com.camilo.wallet.domain.model.DashboardWidgetId
 import com.camilo.wallet.domain.model.DefaultCatalog
 import com.camilo.wallet.domain.model.DiscoveredSubAccountSuggestion
+import com.camilo.wallet.domain.model.EvolutionChartConfig
 import com.camilo.wallet.domain.model.ExchangeRateQuote
 import com.camilo.wallet.domain.model.FinancialInstitution
 import com.camilo.wallet.domain.model.LedgerTransaction
@@ -66,8 +68,53 @@ class FakeWalletLedgerRepository : WalletLedgerRepository {
         institutions.update { list -> list.filterNot { it.id == institution.id } + institution }
     }
 
+    override suspend fun deleteInstitution(institutionId: String, moveTransactionsToOtros: Boolean) {
+        val acctIds = accounts.value.filter { it.institutionId == institutionId }.map { it.id }.toSet()
+        if (moveTransactionsToOtros) {
+            transactions.update { list ->
+                list.map { tx ->
+                    if (tx.accountId in acctIds) tx.copy(accountId = DefaultCatalog.ACCT_OTROS_ID, institutionId = null)
+                    else tx
+                }
+            }
+        } else {
+            transactions.update { list -> list.filterNot { it.accountId in acctIds } }
+        }
+        accounts.update { list -> list.filterNot { it.institutionId == institutionId } }
+        institutions.update { list -> list.filterNot { it.id == institutionId } }
+    }
+
+    override suspend fun updateInstitutionsOrder(orderedInstitutionIds: List<String>) {
+        val indexById = orderedInstitutionIds.withIndex().associate { it.value to it.index }
+        institutions.update { list ->
+            list.map { inst -> inst.copy(sortOrder = indexById[inst.id] ?: inst.sortOrder) }
+        }
+    }
+
     override suspend fun upsertAccount(account: Account) {
         accounts.update { list -> list.filterNot { it.id == account.id } + account }
+    }
+
+    override suspend fun deleteAccount(accountId: String, moveTransactionsToOtros: Boolean) {
+        if (accountId == DefaultCatalog.ACCT_OTROS_ID) return
+        if (moveTransactionsToOtros) {
+            transactions.update { list ->
+                list.map { tx ->
+                    if (tx.accountId == accountId) tx.copy(accountId = DefaultCatalog.ACCT_OTROS_ID, institutionId = null)
+                    else tx
+                }
+            }
+        } else {
+            transactions.update { list -> list.filterNot { it.accountId == accountId } }
+        }
+        accounts.update { list -> list.filterNot { it.id == accountId || it.parentAccountId == accountId } }
+    }
+
+    override suspend fun updateAccountsOrder(orderedAccountIds: List<String>) {
+        val indexById = orderedAccountIds.withIndex().associate { it.value to it.index }
+        accounts.update { list ->
+            list.map { acct -> acct.copy(sortOrder = indexById[acct.id] ?: acct.sortOrder) }
+        }
     }
 
     override suspend fun upsertSubAccountSuggestion(suggestion: DiscoveredSubAccountSuggestion) {
@@ -145,6 +192,17 @@ class FakeWalletLedgerRepository : WalletLedgerRepository {
     override suspend fun ensureSeeded() {
         if (seeded) return
         seeded = true
+        upsertAccount(
+            Account(
+                id = DefaultCatalog.ACCT_OTROS_ID,
+                institutionId = null,
+                parentAccountId = null,
+                name = "Otros",
+                type = AccountType.GLOBAL_INSTITUTION,
+                currency = CurrencyCode.COP,
+                colorHex = DefaultCatalog.OTROS_COLOR_HEX
+            )
+        )
         DefaultCatalog.defaultColombianInstitutions.forEach { inst ->
             upsertInstitution(inst)
             upsertAccount(
@@ -196,11 +254,16 @@ class FakeSettingsRepository(
     private val offlineOnly = MutableStateFlow(false)
     private val theme = MutableStateFlow(AppThemePreference.SYSTEM)
     private val allowSimulator = MutableStateFlow(true)
+    private val widgetOrder = MutableStateFlow(DashboardWidgetId.DEFAULT_ORDER)
+    private val evolutionConfig = MutableStateFlow(EvolutionChartConfig())
+    private var initialSeedDone = false
 
     override fun observeBaseCurrency(): Flow<CurrencyCode> = baseCurrency
     override fun observeOfflineFxOnly(): Flow<Boolean> = offlineOnly
     override fun observeThemePreference(): Flow<AppThemePreference> = theme
     override fun observeAllowAllFinancialNotificationsInSimulator(): Flow<Boolean> = allowSimulator
+    override fun observeDashboardWidgetOrder(): Flow<List<DashboardWidgetId>> = widgetOrder
+    override fun observeEvolutionChartConfig(): Flow<EvolutionChartConfig> = evolutionConfig
 
     override suspend fun getBaseCurrency(): CurrencyCode = baseCurrency.value
     override suspend fun setBaseCurrency(currency: CurrencyCode) {
@@ -215,6 +278,17 @@ class FakeSettingsRepository(
     override suspend fun setThemePreference(preference: AppThemePreference) {
         theme.value = preference
     }
+
+    override suspend fun setDashboardWidgetOrder(order: List<DashboardWidgetId>) {
+        widgetOrder.value = order
+    }
+
+    override suspend fun setEvolutionChartConfig(config: EvolutionChartConfig) {
+        evolutionConfig.value = config
+    }
+
+    override suspend fun hasCompletedInitialSeed(): Boolean = initialSeedDone
+    override suspend fun markInitialSeedCompleted() { initialSeedDone = true }
 }
 
 class FakeExchangeRateRepository : ExchangeRateRepository {

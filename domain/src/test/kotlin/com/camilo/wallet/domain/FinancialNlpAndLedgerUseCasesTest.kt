@@ -12,6 +12,9 @@ import com.camilo.wallet.core.money.Money
 import com.camilo.wallet.domain.model.Account
 import com.camilo.wallet.domain.model.AccountType
 import com.camilo.wallet.domain.model.DefaultCatalog
+import com.camilo.wallet.domain.model.EvolutionChartConfig
+import com.camilo.wallet.domain.model.EvolutionGroupingMode
+import com.camilo.wallet.domain.model.EvolutionRangePreset
 import com.camilo.wallet.domain.model.NotificationProcessingStatus
 import com.camilo.wallet.domain.model.RawNotificationInput
 import com.camilo.wallet.domain.model.TransactionLifecycleStatus
@@ -350,6 +353,128 @@ class FinancialNlpAndLedgerUseCasesTest {
         ) as NotificationProcessResult.Recorded
         assertThat(nextVisit.notification.processingStatus).isEqualTo(NotificationProcessingStatus.AUTO_POSTED)
         assertThat(nextVisit.affectedTransaction?.categoryId).isEqualTo(DefaultCatalog.CAT_HEALTH)
-        assertThat( true ).isTrue()
+        assertThat(true).isTrue()
+    }
+
+    @Test
+    fun `parses real Davivienda SMS format and deduplicates Google Wallet + Davivienda by price and time upgrading from Otros`() = runTest {
+        ledgerRepo.ensureSeeded()
+
+        // 1. Google Wallet NFC tap arrives first with virtual token *8812 (not matching physical *0469) -> lands in Otros
+        val gwalletTap = processNotification(
+            RawNotificationInput(
+                packageName = "com.google.android.apps.walletnfcrel",
+                title = "INVERSIONES RR",
+                body = "$ 52.000 •••• 8812",
+                postedAtEpochMillis = dec8NoonMs
+            )
+        ) as NotificationProcessResult.Recorded
+        assertThat(gwalletTap.notification.processingStatus).isEqualTo(NotificationProcessingStatus.AUTO_POSTED)
+        assertThat(gwalletTap.affectedTransaction?.accountId).isEqualTo(DefaultCatalog.ACCT_OTROS_ID)
+
+        // 2. Real Davivienda SMS arrives 12 seconds later with physical card *0469 & Lugar RICO RAPIDO
+        val daviviendaSms = processNotification(
+            RawNotificationInput(
+                packageName = "com.google.android.apps.messaging",
+                title = "Davivienda",
+                body = "DAVIVIENDA: Compra . Aprobado(a), $52,000, Tarjeta *0469, Hora 19:23,Lugar RICO RAPIDO .",
+                postedAtEpochMillis = dec8NoonMs + 12_000L
+            )
+        ) as NotificationProcessResult.Recorded
+
+        // Deduplicated by Price + Time AND upgraded automatically from "Otros" -> "Davivienda"!
+        assertThat(daviviendaSms.notification.processingStatus).isEqualTo(NotificationProcessingStatus.MERGED_DUPLICATE)
+        assertThat(daviviendaSms.notification.extractedMerchant).isEqualTo("RICO RAPIDO")
+        assertThat(daviviendaSms.notification.extractedDigits).isEqualTo("0469")
+
+        val txs = ledgerRepo.getTransactionsSnapshot()
+        assertThat(txs).hasSize(1)
+        assertThat(txs.first().accountId).isEqualTo("acct_global_davivienda")
+        assertThat(txs.first().originalMoney).isEqualTo(Money(5_200_000L, CurrencyCode.COP))
+        assertThat(txs.first().linkedNotificationIds).hasSize(2)
+    }
+
+    @Test
+    fun `separates positive Liquidity from negative Debt and routes deleted bank charges to Otros`() = runTest {
+        ledgerRepo.ensureSeeded()
+
+        // Delete Nequi completely
+        ledgerRepo.deleteInstitution("inst_nequi", moveTransactionsToOtros = true)
+
+        // Set Bancolombia real available balance to $2.000.000
+        val bcol = ledgerRepo.getAccountsSnapshot().first { it.id == "acct_global_bancolombia" }
+        ledgerRepo.upsertAccount(bcol.copy(initialBalanceMinor = 200_000_000L))
+
+        // Standalone Davivienda SMS (no Google Wallet) for $52.000 -> negative balance on Davivienda goes to Debt!
+        val davAlone = processNotification(
+            RawNotificationInput(
+                packageName = "com.google.android.apps.messaging",
+                title = "Davivienda",
+                body = "DAVIVIENDA: Compra . Aprobado(a), $52,000, Tarjeta *0469, Hora 19:23,Lugar RICO RAPIDO .",
+                postedAtEpochMillis = dec8NoonMs
+            )
+        ) as NotificationProcessResult.Recorded
+        assertThat(davAlone.notification.processingStatus).isEqualTo(NotificationProcessingStatus.AUTO_POSTED)
+        assertThat(davAlone.affectedTransaction?.accountId).isEqualTo("acct_global_davivienda")
+
+        // Charge from deleted bank (Nequi) -> cleanly routes to "Otros"!
+        val nequiAfterDelete = processNotification(
+            RawNotificationInput(
+                packageName = "com.nequi.MobileApp",
+                title = "Nequi",
+                body = "Pagaste $25,000 en RAPPI. Tu saldo ahora es $100,000.",
+                postedAtEpochMillis = dec8NoonMs + 600_000L
+            )
+        ) as NotificationProcessResult.Recorded
+        assertThat(nequiAfterDelete.notification.processingStatus).isEqualTo(NotificationProcessingStatus.AUTO_POSTED)
+        assertThat(nequiAfterDelete.affectedTransaction?.accountId).isEqualTo(DefaultCatalog.ACCT_OTROS_ID)
+
+        // Verify Liquidez ($2.000.000), Deuda ($52.000 + $25.000 = $77.000), Patrimonio Neto ($1.923.000)!
+        observeDashboard(YearMonth.of(2026, 12)).test {
+            val summary = awaitItem()
+            assertThat(summary.availableLiquidInBase).isEqualTo(Money(200_000_000L, CurrencyCode.COP))
+            assertThat(summary.creditCardDebtInBase).isEqualTo(Money(7_700_000L, CurrencyCode.COP))
+            assertThat(summary.totalNetWorthInBase).isEqualTo(Money(192_300_000L, CurrencyCode.COP))
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `reorders banks, separates Davivienda from DaviPlata, and computes custom N-day evolution buckets`() = runTest {
+        ledgerRepo.ensureSeeded()
+
+        // 1. Verify Davivienda and DaviPlata are separate institutions and route independently
+        val daviplataMsg = processNotification(
+            RawNotificationInput(
+                packageName = "com.davivienda.daviplataapp",
+                title = "DaviPlata",
+                body = "Pagaste $18.000 en JUAN VALDEZ desde tu DaviPlata",
+                postedAtEpochMillis = dec8NoonMs
+            )
+        ) as NotificationProcessResult.Recorded
+        assertThat(daviplataMsg.affectedTransaction?.accountId).isEqualTo("acct_global_daviplata")
+
+        // 2. Reorder institutions: put Nu Colombia first, then Bancolombia, then Davivienda
+        ledgerRepo.updateInstitutionsOrder(listOf("inst_nu_co", "inst_bancolombia", "inst_davivienda"))
+
+        // 3. Configure custom evolution range: 2026-11-01 to 2026-11-20 every 5 days (exact 4 buckets!)
+        settingsRepo.setEvolutionChartConfig(
+            EvolutionChartConfig(
+                preset = EvolutionRangePreset.CUSTOM_DATES,
+                customStartDateIso = "2026-11-01",
+                customEndDateIso = "2026-11-20",
+                groupingMode = EvolutionGroupingMode.EVERY_N_DAYS,
+                intervalDays = 5
+            )
+        )
+
+        observeDashboard(YearMonth.of(2026, 12)).test {
+            val summary = awaitItem()
+            val bankTitles = summary.institutionGroups.mapNotNull { it.institution?.name }
+            assertThat(bankTitles.take(3)).isEqualTo(listOf("Nu Colombia", "Bancolombia", "Davivienda"))
+            assertThat(summary.sixMonthTrend).hasSize(4)
+            assertThat(summary.evolutionSubtitleEs).isEqualTo("2026-11-01 a 2026-11-20 • Cada 5 días")
+            cancelAndIgnoreRemainingEvents()
+        }
     }
 }

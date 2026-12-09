@@ -11,6 +11,8 @@ import com.camilo.wallet.domain.model.AutoContributionRule
 import com.camilo.wallet.domain.model.AutoContributionTriggerType
 import com.camilo.wallet.domain.model.Category
 import com.camilo.wallet.domain.model.ContributionFrequency
+import com.camilo.wallet.domain.model.DashboardWidgetId
+import com.camilo.wallet.domain.model.EvolutionChartConfig
 import com.camilo.wallet.domain.model.FinancialInstitution
 import com.camilo.wallet.domain.model.IncomeAmountCalculationMode
 import com.camilo.wallet.domain.model.InstitutionRoutingMode
@@ -64,6 +66,8 @@ data class WalletUiState(
     val baseCurrency: CurrencyCode = CurrencyCode.COP,
     val offlineFxOnly: Boolean = false,
     val themePreference: AppThemePreference = AppThemePreference.SYSTEM,
+    val dashboardWidgetOrder: List<DashboardWidgetId> = DashboardWidgetId.DEFAULT_ORDER,
+    val evolutionChartConfig: EvolutionChartConfig = EvolutionChartConfig(),
     val isRefreshingFx: Boolean = false,
     val previewFxRate: Double = 1.0
 )
@@ -91,7 +95,17 @@ sealed interface WalletAction {
         val countryCode: String,
         val currency: CurrencyCode,
         val routingMode: InstitutionRoutingMode,
-        val initialBalanceMinor: Long
+        val initialBalanceMinor: Long,
+        val colorHex: Long = 0xFF1B6D4FL,
+        val institutionKeyOverride: String? = null,
+        val linkedPackageNames: List<String> = emptyList(),
+        val smsSenders: List<String> = emptyList()
+    ) : WalletAction
+
+    data class DeleteInstitution(
+        val institutionId: String,
+        val institutionName: String,
+        val moveTransactionsToOtros: Boolean
     ) : WalletAction
 
     data class ToggleInstitutionRoutingMode(
@@ -107,6 +121,20 @@ sealed interface WalletAction {
         val accountNumberHint: String?,
         val initialBalanceMinor: Long,
         val creditLimitMinor: Long?
+    ) : WalletAction
+
+    data class UpdateAccount(
+        val account: Account,
+        val newName: String,
+        val newType: AccountType,
+        val newInitialBalanceMinor: Long,
+        val newColorHex: Long
+    ) : WalletAction
+
+    data class DeleteAccount(
+        val accountId: String,
+        val accountName: String,
+        val moveTransactionsToOtros: Boolean
     ) : WalletAction
 
     data class RenameAccount(val account: Account, val newName: String) : WalletAction
@@ -195,6 +223,11 @@ sealed interface WalletAction {
 
     data class RunAutoContributionNow(val ruleId: String) : WalletAction
     data class DeleteAutoContributionRule(val ruleId: String) : WalletAction
+
+    data class ReorderInstitutions(val orderedInstitutionIds: List<String>) : WalletAction
+    data class ReorderAccounts(val orderedAccountIds: List<String>) : WalletAction
+    data class ReorderDashboardWidgets(val orderedWidgets: List<DashboardWidgetId>) : WalletAction
+    data class UpdateEvolutionConfig(val config: EvolutionChartConfig) : WalletAction
 }
 
 class WalletViewModel(
@@ -245,12 +278,18 @@ class WalletViewModel(
         ConfigBundle(notifications, monitoredApps, baseCurrency, offlineFx, theme)
     }
 
+    private val dashboardPrefsFlow = combine(
+        settingsRepository.observeDashboardWidgetOrder(),
+        settingsRepository.observeEvolutionChartConfig()
+    ) { widgetOrder, evoConfig -> widgetOrder to evoConfig }
+
     val uiState: StateFlow<WalletUiState> = combine(
         ledgerBundleFlow,
         configBundleFlow,
         ledgerRepository.observeAutoContributionRules(),
+        dashboardPrefsFlow,
         transientState
-    ) { ledger, config, autoRules, transient ->
+    ) { ledger, config, autoRules, dashPrefs, transient ->
         WalletUiState(
             isLoading = false,
             dashboard = ledger.dashboard,
@@ -266,6 +305,8 @@ class WalletViewModel(
             baseCurrency = config.baseCurrency,
             offlineFxOnly = config.offlineFxOnly,
             themePreference = config.theme,
+            dashboardWidgetOrder = dashPrefs.first,
+            evolutionChartConfig = dashPrefs.second,
             isRefreshingFx = transient.isRefreshingFx,
             previewFxRate = transient.previewFxRate
         )
@@ -350,14 +391,18 @@ class WalletViewModel(
             }
 
             is WalletAction.CreateInstitution -> viewModelScope.launch {
-                val key = action.name.trim().lowercase().replace(Regex("""[^a-z0-9]+"""), "_")
+                val key = action.institutionKeyOverride?.takeIf { it.isNotBlank() }
+                    ?: action.name.trim().lowercase().replace(Regex("""[^a-z0-9]+"""), "_")
                 val instId = "inst_${key}_${UUID.randomUUID().toString().take(4)}"
                 val inst = FinancialInstitution(
                     id = instId,
                     institutionKey = key,
                     name = action.name.trim(),
                     countryCode = action.countryCode.uppercase().ifBlank { "CO" },
-                    routingMode = action.routingMode
+                    linkedPackageNames = action.linkedPackageNames,
+                    smsSenders = action.smsSenders,
+                    routingMode = action.routingMode,
+                    colorHex = action.colorHex
                 )
                 ledgerRepository.upsertInstitution(inst)
                 ledgerRepository.upsertAccount(
@@ -368,10 +413,21 @@ class WalletViewModel(
                         name = "${inst.name} (Global)",
                         type = AccountType.GLOBAL_INSTITUTION,
                         currency = action.currency,
-                        initialBalanceMinor = action.initialBalanceMinor
+                        initialBalanceMinor = action.initialBalanceMinor,
+                        colorHex = action.colorHex
                     )
                 )
-                _effects.emit(WalletUiEffect.ShowSnackbar("Banco '${inst.name}' creado con su cuenta global"))
+                _effects.emit(WalletUiEffect.ShowSnackbar("Banco '${inst.name}' creado"))
+            }
+
+            is WalletAction.DeleteInstitution -> viewModelScope.launch {
+                ledgerRepository.deleteInstitution(action.institutionId, action.moveTransactionsToOtros)
+                val detail = if (action.moveTransactionsToOtros) {
+                    "Banco '${action.institutionName}' eliminado (movimientos movidos a Otros)"
+                } else {
+                    "Banco '${action.institutionName}' eliminado"
+                }
+                _effects.emit(WalletUiEffect.ShowSnackbar(detail))
             }
 
             is WalletAction.ToggleInstitutionRoutingMode -> viewModelScope.launch {
@@ -390,6 +446,9 @@ class WalletViewModel(
             }
 
             is WalletAction.CreateAccountOrSubAccount -> viewModelScope.launch {
+                val parentInstColor = action.institutionId?.let { id ->
+                    ledgerRepository.getInstitutionsSnapshot().firstOrNull { it.id == id }?.colorHex
+                } ?: 0xFF2E7D32L
                 val acct = Account(
                     id = "acct_${UUID.randomUUID().toString().take(8)}",
                     institutionId = action.institutionId,
@@ -399,10 +458,29 @@ class WalletViewModel(
                     currency = action.currency,
                     accountNumberHint = action.accountNumberHint?.trim()?.trimStart('*')?.takeIf { it.isNotBlank() },
                     initialBalanceMinor = action.initialBalanceMinor,
-                    creditLimitMinor = action.creditLimitMinor
+                    creditLimitMinor = action.creditLimitMinor,
+                    colorHex = parentInstColor
                 )
                 ledgerRepository.upsertAccount(acct)
                 _effects.emit(WalletUiEffect.ShowSnackbar("Cuenta '${acct.name}' (${acct.currency.name}) guardada"))
+            }
+
+            is WalletAction.UpdateAccount -> viewModelScope.launch {
+                val trimmed = action.newName.trim().ifBlank { action.account.name }
+                ledgerRepository.upsertAccount(
+                    action.account.copy(
+                        name = trimmed,
+                        type = action.newType,
+                        initialBalanceMinor = action.newInitialBalanceMinor,
+                        colorHex = action.newColorHex
+                    )
+                )
+                _effects.emit(WalletUiEffect.ShowSnackbar("Cuenta '$trimmed' actualizada"))
+            }
+
+            is WalletAction.DeleteAccount -> viewModelScope.launch {
+                ledgerRepository.deleteAccount(action.accountId, action.moveTransactionsToOtros)
+                _effects.emit(WalletUiEffect.ShowSnackbar("Cuenta '${action.accountName}' eliminada"))
             }
 
             is WalletAction.RenameAccount -> viewModelScope.launch {
@@ -626,6 +704,22 @@ class WalletViewModel(
             is WalletAction.DeleteAutoContributionRule -> viewModelScope.launch {
                 ledgerRepository.deleteAutoContributionRule(action.ruleId)
                 _effects.emit(WalletUiEffect.ShowSnackbar("Regla de aporte eliminada"))
+            }
+
+            is WalletAction.ReorderInstitutions -> viewModelScope.launch {
+                ledgerRepository.updateInstitutionsOrder(action.orderedInstitutionIds)
+            }
+
+            is WalletAction.ReorderAccounts -> viewModelScope.launch {
+                ledgerRepository.updateAccountsOrder(action.orderedAccountIds)
+            }
+
+            is WalletAction.ReorderDashboardWidgets -> viewModelScope.launch {
+                settingsRepository.setDashboardWidgetOrder(action.orderedWidgets)
+            }
+
+            is WalletAction.UpdateEvolutionConfig -> viewModelScope.launch {
+                settingsRepository.setEvolutionChartConfig(action.config)
             }
         }
     }

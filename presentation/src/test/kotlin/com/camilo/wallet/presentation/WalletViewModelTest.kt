@@ -15,8 +15,10 @@ import com.camilo.wallet.domain.model.AutoContributionRule
 import com.camilo.wallet.domain.model.AutoContributionTriggerType
 import com.camilo.wallet.domain.model.Category
 import com.camilo.wallet.domain.model.ContributionFrequency
+import com.camilo.wallet.domain.model.DashboardWidgetId
 import com.camilo.wallet.domain.model.DefaultCatalog
 import com.camilo.wallet.domain.model.DiscoveredSubAccountSuggestion
+import com.camilo.wallet.domain.model.EvolutionChartConfig
 import com.camilo.wallet.domain.model.ExchangeRateQuote
 import com.camilo.wallet.domain.model.FinancialInstitution
 import com.camilo.wallet.domain.model.IncomeAmountCalculationMode
@@ -216,9 +218,18 @@ private class InMemoryViewModelTestLedgerRepo : WalletLedgerRepository {
     override suspend fun upsertInstitution(institution: FinancialInstitution) {
         institutions.update { it.filterNot { x -> x.id == institution.id } + institution }
     }
+    override suspend fun deleteInstitution(institutionId: String, moveTransactionsToOtros: Boolean) {
+        accounts.update { it.filterNot { x -> x.institutionId == institutionId } }
+        institutions.update { it.filterNot { x -> x.id == institutionId } }
+    }
+    override suspend fun updateInstitutionsOrder(orderedInstitutionIds: List<String>) = Unit
     override suspend fun upsertAccount(account: Account) {
         accounts.update { it.filterNot { x -> x.id == account.id } + account }
     }
+    override suspend fun deleteAccount(accountId: String, moveTransactionsToOtros: Boolean) {
+        accounts.update { it.filterNot { x -> x.id == accountId } }
+    }
+    override suspend fun updateAccountsOrder(orderedAccountIds: List<String>) = Unit
     override suspend fun upsertSubAccountSuggestion(suggestion: DiscoveredSubAccountSuggestion) {
         suggestions.update { it.filterNot { x -> x.id == suggestion.id } + suggestion }
     }
@@ -259,15 +270,23 @@ private class InMemoryViewModelTestSettingsRepo : SettingsRepository {
     private val cur = MutableStateFlow(CurrencyCode.COP)
     private val off = MutableStateFlow(false)
     private val thm = MutableStateFlow(AppThemePreference.SYSTEM)
+    private val widgets = MutableStateFlow(DashboardWidgetId.DEFAULT_ORDER)
+    private val evoConfig = MutableStateFlow(EvolutionChartConfig())
     override fun observeBaseCurrency() = cur
     override fun observeOfflineFxOnly() = off
     override fun observeThemePreference() = thm
     override fun observeAllowAllFinancialNotificationsInSimulator() = MutableStateFlow(true)
+    override fun observeDashboardWidgetOrder() = widgets
+    override fun observeEvolutionChartConfig() = evoConfig
     override suspend fun getBaseCurrency() = cur.value
     override suspend fun setBaseCurrency(currency: CurrencyCode) { cur.value = currency }
     override suspend fun isOfflineFxOnly() = off.value
     override suspend fun setOfflineFxOnly(offlineOnly: Boolean) { off.value = offlineOnly }
     override suspend fun setThemePreference(preference: AppThemePreference) { thm.value = preference }
+    override suspend fun setDashboardWidgetOrder(order: List<DashboardWidgetId>) { widgets.value = order }
+    override suspend fun setEvolutionChartConfig(config: EvolutionChartConfig) { evoConfig.value = config }
+    override suspend fun hasCompletedInitialSeed() = true
+    override suspend fun markInitialSeedCompleted() = Unit
 }
 
 private class InMemoryViewModelTestFxRepo : ExchangeRateRepository {

@@ -8,11 +8,15 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.camilo.wallet.core.money.CurrencyCode
+import com.camilo.wallet.domain.model.DashboardWidgetId
+import com.camilo.wallet.domain.model.EvolutionChartConfig
 import com.camilo.wallet.domain.repository.AppThemePreference
 import com.camilo.wallet.domain.repository.SettingsRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 private val Context.walletDataStore: DataStore<Preferences> by preferencesDataStore(name = "custom_wallet_settings")
 
@@ -20,9 +24,13 @@ class SettingsRepositoryImpl(
     private val context: Context
 ) : SettingsRepository {
 
+    private val json = Json { ignoreUnknownKeys = true }
     private val keyBaseCurrency = stringPreferencesKey("base_currency")
     private val keyOfflineFxOnly = booleanPreferencesKey("offline_fx_only")
     private val keyTheme = stringPreferencesKey("theme_preference")
+    private val keyHasSeeded = booleanPreferencesKey("has_completed_initial_seed")
+    private val keyWidgetOrder = stringPreferencesKey("dashboard_widget_order")
+    private val keyEvolutionConfig = stringPreferencesKey("evolution_chart_config")
 
     override fun observeBaseCurrency(): Flow<CurrencyCode> {
         return context.walletDataStore.data.map { prefs ->
@@ -47,6 +55,33 @@ class SettingsRepositoryImpl(
         return context.walletDataStore.data.map { true }
     }
 
+    override fun observeDashboardWidgetOrder(): Flow<List<DashboardWidgetId>> {
+        return context.walletDataStore.data.map { prefs ->
+            val raw = prefs[keyWidgetOrder]
+            if (raw.isNullOrBlank()) {
+                DashboardWidgetId.DEFAULT_ORDER
+            } else {
+                val parsed = raw.split("|").mapNotNull { token ->
+                    runCatching { DashboardWidgetId.valueOf(token) }.getOrNull()
+                }
+                val missing = DashboardWidgetId.DEFAULT_ORDER.filter { it !in parsed }
+                (parsed + missing).distinct()
+            }
+        }
+    }
+
+    override fun observeEvolutionChartConfig(): Flow<EvolutionChartConfig> {
+        return context.walletDataStore.data.map { prefs ->
+            val raw = prefs[keyEvolutionConfig]
+            if (raw.isNullOrBlank()) {
+                EvolutionChartConfig()
+            } else {
+                runCatching { json.decodeFromString<EvolutionChartConfig>(raw) }
+                    .getOrDefault(EvolutionChartConfig())
+            }
+        }
+    }
+
     override suspend fun getBaseCurrency(): CurrencyCode = observeBaseCurrency().first()
 
     override suspend fun setBaseCurrency(currency: CurrencyCode) {
@@ -66,6 +101,28 @@ class SettingsRepositoryImpl(
     override suspend fun setThemePreference(preference: AppThemePreference) {
         context.walletDataStore.edit { prefs ->
             prefs[keyTheme] = preference.name
+        }
+    }
+
+    override suspend fun setDashboardWidgetOrder(order: List<DashboardWidgetId>) {
+        context.walletDataStore.edit { prefs ->
+            prefs[keyWidgetOrder] = order.distinct().joinToString("|") { it.name }
+        }
+    }
+
+    override suspend fun setEvolutionChartConfig(config: EvolutionChartConfig) {
+        context.walletDataStore.edit { prefs ->
+            prefs[keyEvolutionConfig] = json.encodeToString(config)
+        }
+    }
+
+    override suspend fun hasCompletedInitialSeed(): Boolean {
+        return context.walletDataStore.data.map { prefs -> prefs[keyHasSeeded] ?: false }.first()
+    }
+
+    override suspend fun markInitialSeedCompleted() {
+        context.walletDataStore.edit { prefs ->
+            prefs[keyHasSeeded] = true
         }
     }
 }

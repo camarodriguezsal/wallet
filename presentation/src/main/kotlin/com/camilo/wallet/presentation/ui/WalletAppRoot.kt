@@ -2,21 +2,23 @@ package com.camilo.wallet.presentation.ui
 
 import android.content.Intent
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Dashboard
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -34,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -48,7 +51,7 @@ import org.koin.androidx.compose.koinViewModel
 private enum class MainTab(val title: String, val icon: ImageVector) {
     DASHBOARD("Inicio", Icons.Default.Dashboard),
     ACCOUNTS("Cuentas", Icons.Default.AccountBalanceWallet),
-    TRANSACTIONS("Movimientos", Icons.Default.ReceiptLong),
+    TRANSACTIONS("Historial", Icons.AutoMirrored.Filled.ReceiptLong),
     NLP_INBOX("NLP", Icons.Default.AutoAwesome),
     SETTINGS("Ajustes", Icons.Default.Settings)
 }
@@ -63,8 +66,31 @@ fun WalletAppRoot(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var currentTab by rememberSaveable { mutableStateOf(MainTab.DASHBOARD) }
+    var tabBackStack by rememberSaveable { mutableStateOf(listOf<String>()) }
     var showAddTxDialog by rememberSaveable { mutableStateOf(false) }
     var pendingFileExport by remember { mutableStateOf<WalletUiEffect.RequestSaveFile?>(null) }
+
+    val navigateToTab: (MainTab) -> Unit = { target ->
+        if (target != currentTab) {
+            tabBackStack = if (target == MainTab.DASHBOARD) {
+                emptyList()
+            } else {
+                (tabBackStack.filterNot { it == target.name } + currentTab.name).takeLast(6)
+            }
+            currentTab = target
+        }
+    }
+
+    // Back gesture returns to the previous tab (e.g. Cuentas -> Inicio) instead of exiting the app!
+    BackHandler(enabled = currentTab != MainTab.DASHBOARD || tabBackStack.isNotEmpty()) {
+        val previousName = tabBackStack.lastOrNull()
+        if (previousName != null) {
+            tabBackStack = tabBackStack.dropLast(1)
+            currentTab = runCatching { MainTab.valueOf(previousName) }.getOrDefault(MainTab.DASHBOARD)
+        } else {
+            currentTab = MainTab.DASHBOARD
+        }
+    }
 
     // Refresh NotificationListener permission when returning from Android Settings
     DisposableEffect(lifecycleOwner) {
@@ -153,7 +179,7 @@ fun WalletAppRoot(
                         }
                         NavigationBarItem(
                             selected = currentTab == tab,
-                            onClick = { currentTab = tab },
+                            onClick = { navigateToTab(tab) },
                             icon = {
                                 if (badgeCount > 0) {
                                     BadgedBox(badge = { Badge { Text("$badgeCount") } }) {
@@ -163,7 +189,15 @@ fun WalletAppRoot(
                                     Icon(tab.icon, contentDescription = tab.title)
                                 }
                             },
-                            label = { Text(tab.title) }
+                            label = {
+                                Text(
+                                    text = tab.title,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
                         )
                     }
                 }
@@ -178,8 +212,8 @@ fun WalletAppRoot(
                         state = state,
                         contentPadding = innerPadding,
                         onAction = viewModel::onAction,
-                        onNavigateToInbox = { currentTab = MainTab.NLP_INBOX },
-                        onNavigateToAccounts = { currentTab = MainTab.ACCOUNTS },
+                        onNavigateToInbox = { navigateToTab(MainTab.NLP_INBOX) },
+                        onNavigateToAccounts = { navigateToTab(MainTab.ACCOUNTS) },
                         onOpenNotificationAccessSettings = openNotificationSettings
                     )
 

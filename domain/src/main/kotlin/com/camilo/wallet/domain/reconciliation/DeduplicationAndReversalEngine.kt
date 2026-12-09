@@ -89,8 +89,14 @@ class DeduplicationAndReversalEngine {
                 (incomingInstitutionId != null && incomingInstitutionId == tx.institutionId) ||
                 (!incomingDigits.isNullOrBlank() && linkedNotifs.any { it.extractedDigits == incomingDigits })
 
-            // Case A: Cross-channel duplicate (e.g. Google Wallet + Bank App, or Bank App + SMS) within 5 min
-            if (cameFromDifferentPackage && (sameAccountOrDigits || merchantSim >= 0.62)) {
+            val conflictingDifferentBanks = incomingInstitutionId != null &&
+                tx.institutionId != null &&
+                incomingInstitutionId != tx.institutionId
+
+            // Case A: Cross-channel duplicate (e.g. Google Wallet + Bank App/SMS, or Bank App + SMS) within 5 min.
+            // Even when Google Wallet uses a virtual card token or different merchant text, matching Price + Time
+            // between two different apps without conflicting banks represents the same purchase!
+            if (cameFromDifferentPackage && !conflictingDifferentBanks) {
                 return tx
             }
 

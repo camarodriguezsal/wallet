@@ -39,7 +39,8 @@ fun InstitutionEntity.toDomain() = FinancialInstitution(
     routingMode = runCatching { InstitutionRoutingMode.valueOf(routingMode) }
         .getOrDefault(InstitutionRoutingMode.SUBACCOUNTS_WITH_SUGGESTIONS),
     colorHex = colorHex,
-    iconKey = iconKey
+    iconKey = iconKey,
+    sortOrder = sortOrder
 )
 
 fun FinancialInstitution.toEntity() = InstitutionEntity(
@@ -51,7 +52,8 @@ fun FinancialInstitution.toEntity() = InstitutionEntity(
     smsSendersPipe = smsSenders.toPipe(),
     routingMode = routingMode.name,
     colorHex = colorHex,
-    iconKey = iconKey
+    iconKey = iconKey,
+    sortOrder = sortOrder
 )
 
 fun AccountEntity.toDomain() = Account(
@@ -65,7 +67,8 @@ fun AccountEntity.toDomain() = Account(
     initialBalanceMinor = initialBalanceMinor,
     creditLimitMinor = creditLimitMinor,
     colorHex = colorHex,
-    isArchived = isArchived
+    isArchived = isArchived,
+    sortOrder = sortOrder
 )
 
 fun Account.toEntity() = AccountEntity(
@@ -79,7 +82,8 @@ fun Account.toEntity() = AccountEntity(
     initialBalanceMinor = initialBalanceMinor,
     creditLimitMinor = creditLimitMinor,
     colorHex = colorHex,
-    isArchived = isArchived
+    isArchived = isArchived,
+    sortOrder = sortOrder
 )
 
 fun SubAccountSuggestionEntity.toDomain() = DiscoveredSubAccountSuggestion(

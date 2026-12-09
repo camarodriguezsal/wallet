@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Custom Wallet</string>
-    <string name="notification_listener_label">Custom Wallet — Lector Financiero NLP Local</string>
+    <string name="app_name">Wallet</string>
+    <string name="notification_listener_label">Wallet — Lector Financiero Local</string>
 </resources>

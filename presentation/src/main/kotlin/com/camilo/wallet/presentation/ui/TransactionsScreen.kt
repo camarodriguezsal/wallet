@@ -1,32 +1,54 @@
 package com.camilo.wallet.presentation.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CurrencyExchange
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -35,33 +57,48 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.camilo.wallet.core.money.CurrencyCode
 import com.camilo.wallet.core.money.Money
+import com.camilo.wallet.designsystem.theme.LocalFinanceColors
+import com.camilo.wallet.domain.model.Account
 import com.camilo.wallet.domain.model.CategoryType
+import com.camilo.wallet.domain.model.LedgerTransaction
 import com.camilo.wallet.domain.model.TransactionLifecycleStatus
 import com.camilo.wallet.domain.model.TransactionType
 import com.camilo.wallet.presentation.WalletAction
 import com.camilo.wallet.presentation.WalletUiState
+import java.time.LocalDate
 
 private enum class TxFilterMode(val label: String) {
     ALL("Todos"),
     EXPENSES("Gastos"),
     INCOMES("Ingresos"),
     TRANSFERS("Transferencias"),
-    REVERSED_OR_DECLINED("Reversos / Rechazos")
+    REVERSED_OR_DECLINED("Reversos")
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+private data class DayTransactionsGroup(
+    val dateIso: String,
+    val headerLabelEs: String,
+    val transactions: List<LedgerTransaction>
+)
+
 @Composable
 fun TransactionsScreen(
     state: WalletUiState,
     contentPadding: PaddingValues,
     onAction: (WalletAction) -> Unit
 ) {
+    val financeColors = LocalFinanceColors.current
     var query by rememberSaveable { mutableStateOf("") }
     var filterMode by rememberSaveable { mutableStateOf(TxFilterMode.ALL) }
 
@@ -87,6 +124,25 @@ fun TransactionsScreen(
         }
     }
 
+    val groupedByDay by remember(filteredTransactions) {
+        derivedStateOf {
+            val today = LocalDate.now()
+            val yesterday = today.minusDays(1)
+            filteredTransactions
+                .groupBy { it.dateIso }
+                .entries
+                .sortedByDescending { it.key }
+                .map { (dateIso, list) ->
+                    val label = formatFriendlyDateEs(dateIso, today, yesterday)
+                    DayTransactionsGroup(
+                        dateIso = dateIso,
+                        headerLabelEs = label,
+                        transactions = list.sortedByDescending { it.timestampEpochMillis }
+                    )
+                }
+        }
+    }
+
     val accountsById = remember(state.accounts) { state.accounts.associateBy { it.id } }
     val categoriesById = remember(state.categories) { state.categories.associateBy { it.id } }
 
@@ -101,21 +157,40 @@ fun TransactionsScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item(key = "tx_header") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Historial de Movimientos",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    Text(
+                        text = "Historial",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${filteredTransactions.size} movs",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("Buscar comercio, moneda (USD, EUR) o nota...") },
+                    placeholder = { Text("Buscar comercio, nota o moneda...") },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    shape = RoundedCornerShape(16.dp),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     TxFilterMode.entries.forEach { mode ->
                         FilterChip(
                             selected = filterMode == mode,
@@ -127,32 +202,94 @@ fun TransactionsScreen(
             }
         }
 
-        if (filteredTransactions.isEmpty()) {
+        if (groupedByDay.isEmpty()) {
             item(key = "empty_tx") {
-                Text(
-                    text = "No hay movimientos con este filtro. Usa el botón '+' para registrar un pago en cualquier moneda o prueba el Simulador NLP.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 24.dp)
-                )
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Sin movimientos para mostrar",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Toca el botón '+' abajo a la derecha para registrar un gasto, ingreso o transferencia en cualquier moneda.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
         } else {
-            items(
-                items = filteredTransactions,
-                key = { it.id }
-            ) { tx ->
-                TransactionRowCard(
-                    tx = tx,
-                    accountName = accountsById[tx.accountId]?.name ?: "Cuenta",
-                    destinationAccountName = tx.destinationAccountId?.let { accountsById[it]?.name },
-                    categoryName = tx.categoryId?.let { categoriesById[it]?.name },
-                    onDelete = { onAction(WalletAction.DeleteTransaction(tx.id)) }
-                )
+            groupedByDay.forEach { dayGroup ->
+                item(key = "day_hdr_${dayGroup.dateIso}") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp, bottom = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = dayGroup.headerLabelEs,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "${dayGroup.transactions.size} reg.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                items(
+                    items = dayGroup.transactions,
+                    key = { it.id }
+                ) { tx ->
+                    TransactionRowCard(
+                        tx = tx,
+                        accountName = accountsById[tx.accountId]?.name ?: "Cuenta",
+                        destinationAccountName = tx.destinationAccountId?.let { accountsById[it]?.name },
+                        categoryName = tx.categoryId?.let { categoriesById[it]?.name },
+                        onDelete = { onAction(WalletAction.DeleteTransaction(tx.id)) }
+                    )
+                }
             }
         }
     }
 }
 
+private fun formatFriendlyDateEs(
+    dateIso: String,
+    today: LocalDate,
+    yesterday: LocalDate
+): String {
+    val parsed = runCatching { LocalDate.parse(dateIso) }.getOrNull() ?: return dateIso
+    val months = listOf(
+        "ene", "feb", "mar", "abr", "may", "jun",
+        "jul", "ago", "sep", "oct", "nov", "dic"
+    )
+    val shortDate = "${parsed.dayOfMonth} ${months[parsed.monthValue - 1]} ${parsed.year}"
+    return when (parsed) {
+        today -> "Hoy • $shortDate"
+        yesterday -> "Ayer • $shortDate"
+        else -> shortDate
+    }
+}
+
+@OptIn(
+    ExperimentalMaterial3Api::class,
+    ExperimentalLayoutApi::class,
+    ExperimentalFoundationApi::class
+)
 @Composable
 fun AddMultiCurrencyTransactionDialog(
     state: WalletUiState,
@@ -165,19 +302,20 @@ fun AddMultiCurrencyTransactionDialog(
         return
     }
 
+    val financeColors = LocalFinanceColors.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
     var type by remember { mutableStateOf(TransactionType.EXPENSE) }
     var selectedAccount by remember { mutableStateOf(accounts.first()) }
-    var accountMenuOpen by remember { mutableStateOf(false) }
-
     var destinationAccount by remember {
-        mutableStateOf(accounts.getOrNull(1) ?: accounts.first())
+        mutableStateOf(accounts.firstOrNull { it.id != selectedAccount.id } ?: accounts.first())
     }
-    var destMenuOpen by remember { mutableStateOf(false) }
 
     var paymentCurrency by remember { mutableStateOf(selectedAccount.currency) }
     var currencyMenuOpen by remember { mutableStateOf(false) }
 
     var amountText by remember { mutableStateOf("") }
+    var showCustomRateField by remember { mutableStateOf(false) }
     var customRateText by remember { mutableStateOf("") }
     var merchantText by remember { mutableStateOf("") }
     var noteText by remember { mutableStateOf("") }
@@ -189,9 +327,7 @@ fun AddMultiCurrencyTransactionDialog(
     var selectedCategory by remember(type) {
         mutableStateOf(matchingCategories.firstOrNull())
     }
-    var catMenuOpen by remember { mutableStateOf(false) }
 
-    // Fetch live FX preview whenever payment currency != selected account currency!
     LaunchedEffect(paymentCurrency, selectedAccount.currency) {
         if (paymentCurrency != selectedAccount.currency) {
             onAction(WalletAction.RequestRatePreview(paymentCurrency, selectedAccount.currency))
@@ -211,173 +347,417 @@ fun AddMultiCurrencyTransactionDialog(
         null
     }
 
-    AlertDialog(
+    val accentColor = when (type) {
+        TransactionType.EXPENSE -> financeColors.expense
+        TransactionType.INCOME -> financeColors.income
+        TransactionType.TRANSFER -> financeColors.transfer
+    }
+
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text("Registrar Movimiento Multi-Moneda") },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // 1. Segmented Type Pill Selector
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     listOf(
                         TransactionType.EXPENSE to "Gasto",
                         TransactionType.INCOME to "Ingreso",
                         TransactionType.TRANSFER to "Transferencia"
                     ).forEach { (t, label) ->
-                        FilterChip(
-                            selected = type == t,
-                            onClick = { type = t },
-                            label = { Text(label) }
-                        )
-                    }
-                }
-
-                // Amount + Payment Currency Selector
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = amountText,
-                        onValueChange = { amountText = it },
-                        label = { Text("Monto") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        modifier = Modifier.weight(1.4f)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        OutlinedButton(
-                            onClick = { currencyMenuOpen = true },
-                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                        val selected = type == t
+                        Surface(
+                            color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+                            shadowElevation = if (selected) 2.dp else 0.dp,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { type = t }
                         ) {
-                            Text(paymentCurrency.name)
-                        }
-                        DropdownMenu(expanded = currencyMenuOpen, onDismissRequest = { currencyMenuOpen = false }) {
-                            CurrencyCode.entries.forEach { c ->
-                                DropdownMenuItem(
-                                    text = { Text("${c.name} — ${c.displayNameEs}") },
-                                    onClick = { paymentCurrency = c; currencyMenuOpen = false }
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(vertical = 10.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
                     }
                 }
+            }
 
-                // Account Selector
-                Column {
-                    OutlinedButton(onClick = { accountMenuOpen = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Cuenta origen: ${selectedAccount.name} (${selectedAccount.currency.name})")
-                    }
-                    DropdownMenu(expanded = accountMenuOpen, onDismissRequest = { accountMenuOpen = false }) {
-                        accounts.forEach { acct ->
-                            DropdownMenuItem(
-                                text = { Text("${acct.name} (${acct.currency.name})") },
-                                onClick = {
-                                    selectedAccount = acct
-                                    accountMenuOpen = false
+            // 2. Hero Amount & Currency Block
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = accentColor.copy(alpha = 0.08f)
+                ),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Monto del movimiento",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        Box {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(10.dp),
+                                shadowElevation = 1.dp,
+                                modifier = Modifier.clickable { currencyMenuOpen = true }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${paymentCurrency.symbol} ${paymentCurrency.name}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Icon(
+                                        Icons.Default.ArrowDropDown,
+                                        contentDescription = "Cambiar moneda",
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
+                            }
+                            DropdownMenu(
+                                expanded = currencyMenuOpen,
+                                onDismissRequest = { currencyMenuOpen = false }
+                            ) {
+                                CurrencyCode.entries.forEach { c ->
+                                    DropdownMenuItem(
+                                        text = { Text("${c.name} — ${c.displayNameEs} (${c.symbol})") },
+                                        onClick = {
+                                            paymentCurrency = c
+                                            currencyMenuOpen = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = amountText,
+                        onValueChange = { amountText = it },
+                        placeholder = {
+                            Text(
+                                "0",
+                                style = TextStyle(fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                            )
+                        },
+                        textStyle = TextStyle(
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        prefix = {
+                            Text(
+                                text = "${paymentCurrency.symbol} ",
+                                style = TextStyle(
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = accentColor
+                                )
+                            )
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(14.dp),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    if (paymentCurrency != selectedAccount.currency) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    Icons.Default.CurrencyExchange,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (convertedPreview != null)
+                                        "En cuenta: ≈ ${convertedPreview.format(true)}"
+                                    else
+                                        "Tasa hoy: 1 ${paymentCurrency.name} = %.2f ${selectedAccount.currency.name}".format(effectiveRate),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Text(
+                                text = if (showCustomRateField) "Usar tasa API" else "Editar tasa",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.clickable {
+                                    showCustomRateField = !showCustomRateField
+                                    if (!showCustomRateField) customRateText = ""
+                                }
+                            )
+                        }
+
+                        if (showCustomRateField) {
+                            OutlinedTextField(
+                                value = customRateText,
+                                onValueChange = { customRateText = it },
+                                label = { Text("Tasa personalizada (${paymentCurrency.name} → ${selectedAccount.currency.name})") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                shape = RoundedCornerShape(12.dp),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
                     }
                 }
+            }
 
-                // Live FX Conversion Preview + Editable Custom Rate when paying in foreign currency!
-                if (paymentCurrency != selectedAccount.currency) {
-                    OutlinedTextField(
-                        value = customRateText,
-                        onValueChange = { customRateText = it },
-                        label = {
-                            Text("Tasa FX (API hoy: %.4f %s)".format(state.previewFxRate, selectedAccount.currency.name))
-                        },
-                        placeholder = { Text("Dejar vacío para usar tasa API") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (convertedPreview != null) {
-                        Text(
-                            text = "Se guardará original ${Money.fromMajor(amountMajor, paymentCurrency).format(true)} y descontará ≈ ${convertedPreview.format(true)} en la cuenta.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-
-                if (type == TransactionType.TRANSFER) {
-                    Column {
-                        OutlinedButton(onClick = { destMenuOpen = true }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Cuenta destino: ${destinationAccount.name} (${destinationAccount.currency.name})")
-                        }
-                        DropdownMenu(expanded = destMenuOpen, onDismissRequest = { destMenuOpen = false }) {
-                            accounts.filter { it.id != selectedAccount.id }.forEach { acct ->
-                                DropdownMenuItem(
-                                    text = { Text("${acct.name} (${acct.currency.name})") },
-                                    onClick = {
-                                        destinationAccount = acct
-                                        destMenuOpen = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    Column {
-                        OutlinedButton(onClick = { catMenuOpen = true }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Categoría: ${selectedCategory?.name ?: "Seleccionar"}")
-                        }
-                        DropdownMenu(expanded = catMenuOpen, onDismissRequest = { catMenuOpen = false }) {
-                            matchingCategories.forEach { cat ->
-                                DropdownMenuItem(
-                                    text = { Text(cat.name) },
-                                    onClick = {
-                                        selectedCategory = cat
-                                        catMenuOpen = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-
-                OutlinedTextField(
-                    value = merchantText,
-                    onValueChange = { merchantText = it },
-                    label = { Text(if (type == TransactionType.TRANSFER) "Concepto" else "Comercio / Pagador") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+            // 3. One-Tap Visual Source Account Selector
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = if (type == TransactionType.TRANSFER) "Desde cuenta" else "Cuenta",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
                 )
-
-                OutlinedTextField(
-                    value = noteText,
-                    onValueChange = { noteText = it },
-                    label = { Text("Nota opcional") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                AccountHorizontalSelector(
+                    accounts = accounts,
+                    selectedAccountId = selectedAccount.id,
+                    onSelect = { acct ->
+                        selectedAccount = acct
+                        if (amountText.isBlank()) {
+                            paymentCurrency = acct.currency
+                        }
+                        if (destinationAccount.id == acct.id) {
+                            accounts.firstOrNull { it.id != acct.id }?.let { destinationAccount = it }
+                        }
+                    }
                 )
             }
-        },
-        confirmButton = {
-            Button(
-                enabled = amountMajor > 0.0,
-                onClick = {
-                    val origMoney = Money.fromMajor(amountMajor, paymentCurrency)
-                    val customRate = customRateText.replace(",", ".").toDoubleOrNull()?.takeIf { it > 0.0 }
-                    onAction(
-                        WalletAction.RecordManualTransaction(
-                            type = type,
-                            originalMoney = origMoney,
-                            accountId = selectedAccount.id,
-                            destinationAccountId = if (type == TransactionType.TRANSFER) destinationAccount.id else null,
-                            categoryId = if (type == TransactionType.TRANSFER) null else selectedCategory?.id,
-                            merchantName = merchantText,
-                            note = noteText,
-                            customRateToAccount = customRate
+
+            // 4. Destination Account (for Transfers) OR Visual Category Chips
+            if (type == TransactionType.TRANSFER) {
+                val destCandidates = accounts.filter { it.id != selectedAccount.id }
+                if (destCandidates.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Hacia cuenta destino",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
                         )
-                    )
-                    onDismiss()
+                        AccountHorizontalSelector(
+                            accounts = destCandidates,
+                            selectedAccountId = destinationAccount.id,
+                            onSelect = { destinationAccount = it }
+                        )
+                    }
                 }
-            ) { Text("Guardar") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancelar") }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Categoría",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        matchingCategories.forEach { cat ->
+                            val isSelected = selectedCategory?.id == cat.id
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { selectedCategory = cat },
+                                leadingIcon = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(9.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(cat.colorHex))
+                                    )
+                                },
+                                label = { Text(cat.name, style = MaterialTheme.typography.labelMedium) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 5. Merchant / Concept & Optional Note
+            OutlinedTextField(
+                value = merchantText,
+                onValueChange = { merchantText = it },
+                label = {
+                    Text(
+                        when (type) {
+                            TransactionType.EXPENSE -> "Comercio o descripción (ej. Éxito, Almuerzo)"
+                            TransactionType.INCOME -> "Origen del ingreso (ej. Nómina, Cliente)"
+                            TransactionType.TRANSFER -> "Concepto de transferencia (opcional)"
+                        }
+                    )
+                },
+                shape = RoundedCornerShape(14.dp),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = noteText,
+                onValueChange = { noteText = it },
+                label = { Text("Nota adicional (opcional)") },
+                shape = RoundedCornerShape(14.dp),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            // 6. Action Buttons
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(0.8f)
+                ) {
+                    Text("Cancelar")
+                }
+                Button(
+                    enabled = amountMajor > 0.0 && (type != TransactionType.TRANSFER || destinationAccount.id != selectedAccount.id),
+                    shape = RoundedCornerShape(14.dp),
+                    onClick = {
+                        val origMoney = Money.fromMajor(amountMajor, paymentCurrency)
+                        val customRate = customRateText.replace(",", ".").toDoubleOrNull()?.takeIf { it > 0.0 }
+                        onAction(
+                            WalletAction.RecordManualTransaction(
+                                type = type,
+                                originalMoney = origMoney,
+                                accountId = selectedAccount.id,
+                                destinationAccountId = if (type == TransactionType.TRANSFER) destinationAccount.id else null,
+                                categoryId = if (type == TransactionType.TRANSFER) null else selectedCategory?.id,
+                                merchantName = merchantText,
+                                note = noteText,
+                                customRateToAccount = customRate
+                            )
+                        )
+                        onDismiss()
+                    },
+                    modifier = Modifier.weight(1.6f)
+                ) {
+                    val btnLabel = when (type) {
+                        TransactionType.EXPENSE -> "Guardar Gasto"
+                        TransactionType.INCOME -> "Guardar Ingreso"
+                        TransactionType.TRANSFER -> "Transferir"
+                    }
+                    Text(btnLabel, fontWeight = FontWeight.Bold)
+                }
+            }
         }
-    )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun AccountHorizontalSelector(
+    accounts: List<Account>,
+    selectedAccountId: String,
+    onSelect: (Account) -> Unit
+) {
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        items(items = accounts, key = { it.id }) { acct ->
+            val selected = acct.id == selectedAccountId
+            val acctColor = Color(acct.colorHex)
+            Surface(
+                color = if (selected) MaterialTheme.colorScheme.secondaryContainer
+                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .width(152.dp)
+                    .then(
+                        if (selected) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp))
+                        else Modifier
+                    )
+                    .clickable { onSelect(acct) }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(12.dp)
+                            .clip(CircleShape)
+                            .background(acctColor)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = acct.name,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1000)
+                        )
+                        Text(
+                            text = acct.currency.name,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (selected) {
+                        Icon(
+                            Icons.Default.Check,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

@@ -274,9 +274,35 @@ class ProcessIncomingNotificationUseCase(
             rateLookup = syncRateLookup
         )
         if (duplicateTx != null) {
-            val enrichedTx = duplicateTx.copy(
-                linkedNotificationIds = (duplicateTx.linkedNotificationIds + notifId).distinct()
-            )
+            // If the earlier notification landed in "Otros" (e.g. Google Wallet virtual token without bank match)
+            // and this second notification identifies a real bank account (e.g. Davivienda *0469), upgrade it!
+            val incomingAcct = event.matchedAccount
+            val shouldUpgradeFromOtros = (duplicateTx.accountId == com.camilo.wallet.domain.model.DefaultCatalog.ACCT_OTROS_ID ||
+                duplicateTx.institutionId == null) &&
+                incomingAcct != null &&
+                incomingAcct.id != com.camilo.wallet.domain.model.DefaultCatalog.ACCT_OTROS_ID
+
+            val enrichedTx = if (shouldUpgradeFromOtros) {
+                val upgradedRate = resolveRate(duplicateTx.originalMoney.currency, incomingAcct.currency)
+                val upgradedAccountMoney = duplicateTx.originalMoney.convertTo(incomingAcct.currency, upgradedRate)
+                val betterMerchant = if (duplicateTx.merchantName in setOf("COMERCIO", "GOOGLE WALLET") &&
+                    event.merchant.isNotBlank()
+                ) event.merchant else duplicateTx.merchantName
+                val extraNote = if (!event.extractedDigits.isNullOrBlank()) "Producto *${event.extractedDigits}" else duplicateTx.note
+                duplicateTx.copy(
+                    accountId = incomingAcct.id,
+                    institutionId = event.matchedInstitution?.id ?: incomingAcct.institutionId,
+                    accountMoney = upgradedAccountMoney,
+                    txToAccountRate = upgradedRate,
+                    merchantName = betterMerchant,
+                    note = extraNote,
+                    linkedNotificationIds = (duplicateTx.linkedNotificationIds + notifId).distinct()
+                )
+            } else {
+                duplicateTx.copy(
+                    linkedNotificationIds = (duplicateTx.linkedNotificationIds + notifId).distinct()
+                )
+            }
             ledgerRepository.upsertTransaction(enrichedTx)
             val record = buildRecord(
                 notifId, input, appName, event,

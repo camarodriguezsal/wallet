@@ -43,6 +43,7 @@ class OnDeviceFinancialNlpEngine(
     )
 
     private val genericMerchantRegexes = listOf(
+        Regex("""(?i)\b(?:lugar|establecimiento|comercio)\s*[:.]?\s*([A-Za-z0-9ÁÉÍÓÚÑáéíóúñ*._&/\-\s]{2,45}?)(?:\s+hora\b|\s+tarjeta\b|\s+el\s+\d|\.\s*$|\.$|$)"""),
         Regex("""(?i)(?:compra|pagaste|pago|consumo|reverso|reversada|anulacion|reembolso|rechazada|declinada).*?\b(?:en|at)\s+([A-Za-z0-9ÁÉÍÓÚÑáéíóúñ*._&/\-\s]{2,45}?)(?:\s+con\s+|\s+desde\s+|\s+el\s+\d|\s+a\s+las\s+|\s+hora\s+|\s+por\s+\$|\.\s*|\s+t\.?\s*cred|\s+t\.?\s*deb|\s+cta|\s+[*•]+\d{3,4}|\s+saldo|$)"""),
         Regex("""(?i)(?:transferiste|transferencia|enviaste).*?\b(?:a|hacia)\s+([A-Za-z0-9ÁÉÍÓÚÑáéíóúñ*._&/\-\s]{2,45}?)(?:\s+desde\s+|\s+el\s+\d|\.\s*|\s+saldo|$)"""),
         Regex("""(?i)(?:recibiste|te cayeron|te enviaron|abono).*?\b(?:de|desde)\s+([A-Za-z0-9ÁÉÍÓÚÑáéíóúñ*._&/\-\s]{2,45}?)(?:\.|!|\s+en\s+tu|\s+tu\s+saldo|$)""")
@@ -125,7 +126,9 @@ class OnDeviceFinancialNlpEngine(
             ?: return NlpParseOutcome.IgnoredNoise("no_monetary_amount_found")
 
         // 6. Classify Intent & Lifecycle (Order matters: DECLINED -> REVERSAL -> CARD_PAYMENT -> TRANSFER_OUT -> INCOME -> EXPENSE)
-        val intent = classifyIntent(normalizedText, packs)
+        val isGoogleWallet = matchedSpec?.institutionKey == "google_wallet" ||
+            input.packageName.equals("com.google.android.apps.walletnfcrel", ignoreCase = true)
+        val intent = classifyIntent(normalizedText, packs, isGoogleWallet = isGoogleWallet)
             ?: return NlpParseOutcome.IgnoredNoise("no_transactional_intent")
 
         // 7. Extract Merchant / Counterparty
@@ -194,13 +197,23 @@ class OnDeviceFinancialNlpEngine(
         }
 
         // 11. Compute calibrated confidence score
+        val isFallbackOtros = routing.account?.id == com.camilo.wallet.domain.model.DefaultCatalog.ACCT_OTROS_ID
         var confidence = 0.55
-        if (effectiveUserInstitution != null || routing.account != null) confidence += 0.18
-        if (routing.account != null && !routing.isUnrecognizedSubAccountDigits) confidence += 0.10
+        if (effectiveUserInstitution != null || (routing.account != null && !isFallbackOtros)) {
+            confidence += 0.18
+        } else if (isFallbackOtros) {
+            confidence += 0.12
+        }
+        if (routing.account != null && !isFallbackOtros) {
+            confidence += if (routing.isUnrecognizedSubAccountDigits) 0.08 else 0.10
+        }
         if (cleanedMerchant !in setOf("COMERCIO", "TRANSFERENCIA", "ABONO RECIBIDO")) confidence += 0.08
         if (categoryPrediction != null && categoryPrediction.confidence >= 0.80) confidence += 0.10
         if (intent == ParsedNotificationIntent.TRANSFER_OUT && destinationAccount != null) confidence += 0.12
         if (intent == ParsedNotificationIntent.CARD_PAYMENT && destinationAccount != null) confidence += 0.15
+        if (isGoogleWallet && routing.account != null) {
+            confidence = maxOf(confidence, 0.86)
+        }
         if (routing.isUnrecognizedSubAccountDigits) {
             // Keep high enough if user prefers auto-posting to bank global, or surface suggestion banner
             confidence = minOf(confidence, 0.86)
@@ -224,7 +237,8 @@ class OnDeviceFinancialNlpEngine(
 
     private fun classifyIntent(
         normalizedText: String,
-        packs: List<CountryRulePack>
+        packs: List<CountryRulePack>,
+        isGoogleWallet: Boolean = false
     ): ParsedNotificationIntent? {
         fun matchesAny(selector: (CountryRulePack) -> List<String>): Boolean {
             return packs.any { pack ->
@@ -241,8 +255,11 @@ class OnDeviceFinancialNlpEngine(
             matchesAny { it.transferOutPatterns } -> ParsedNotificationIntent.TRANSFER_OUT
             matchesAny { it.incomePatterns } -> ParsedNotificationIntent.APPROVED_INCOME
             matchesAny { it.expensePatterns } -> ParsedNotificationIntent.APPROVED_EXPENSE
-            // Google Wallet short format: "JUAN VALDEZ. $ 18.500 con Visa •••• 1234"
-            normalizedText.contains("visa") || normalizedText.contains("mastercard") ->
+            // Google Wallet short format: "RICO RAPIDO. $ 52.000 con Visa •••• 0469" or "$52.000 •••• 0469"
+            isGoogleWallet ||
+                normalizedText.contains("visa") ||
+                normalizedText.contains("mastercard") ||
+                normalizedText.contains("••••") ->
                 ParsedNotificationIntent.APPROVED_EXPENSE
             else -> null
         }
@@ -434,7 +451,11 @@ class OnDeviceFinancialNlpEngine(
             }
         }
 
-        return AccountRoutingDecision(account = null, isUnrecognizedSubAccountDigits = false)
+        // 4. Fallback to built-in "Otros" account for unrecognized/unconfigured banks or Google Wallet tokens
+        val otrosAccount = userAccounts.firstOrNull {
+            it.id == com.camilo.wallet.domain.model.DefaultCatalog.ACCT_OTROS_ID
+        }
+        return AccountRoutingDecision(account = otrosAccount, isUnrecognizedSubAccountDigits = false)
     }
 
     private fun detectOwnDestinationAccount(

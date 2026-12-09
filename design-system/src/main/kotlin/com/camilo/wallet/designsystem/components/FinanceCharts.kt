@@ -2,6 +2,7 @@ package com.camilo.wallet.designsystem.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -155,16 +157,26 @@ fun MonthlyCashFlowBarChart(
     val maxVal = points.maxOfOrNull { maxOf(it.incomeMajor, it.expenseMajor) }
         ?.takeIf { it > 0.0 } ?: 1.0
 
+    val needsHorizontalScroll = points.size > 7
+    val rowModifier = if (needsHorizontalScroll) {
+        Modifier
+            .fillMaxWidth()
+            .height(116.dp)
+            .horizontalScroll(rememberScrollState())
+    } else {
+        Modifier
+            .fillMaxWidth()
+            .height(116.dp)
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .semantics { contentDescription = "Evolución mensual de ingresos y gastos" }
+            .semantics { contentDescription = "Evolución de ingresos y gastos" }
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(110.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+            modifier = rowModifier,
+            horizontalArrangement = if (needsHorizontalScroll) Arrangement.spacedBy(12.dp) else Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.Bottom
         ) {
             points.forEach { pt ->
@@ -173,7 +185,9 @@ fun MonthlyCashFlowBarChart(
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Bottom,
-                    modifier = Modifier.fillMaxHeight()
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .then(if (needsHorizontalScroll) Modifier.width(46.dp) else Modifier)
                 ) {
                     Row(
                         verticalAlignment = Alignment.Bottom,
@@ -205,7 +219,9 @@ fun MonthlyCashFlowBarChart(
                     Text(
                         text = pt.monthLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

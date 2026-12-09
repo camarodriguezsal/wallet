@@ -67,6 +67,20 @@ private data class SimulatorPreset(
 
 private val BUILT_IN_PRESETS = listOf(
     SimulatorPreset(
+        label = "Davivienda Real ($52k *0469)",
+        packageName = "com.google.android.apps.messaging",
+        appName = "Mensajes SMS",
+        title = "Davivienda",
+        body = "DAVIVIENDA: Compra . Aprobado(a), $52,000, Tarjeta *0469, Hora 19:23,Lugar RICO RAPIDO ."
+    ),
+    SimulatorPreset(
+        label = "Google Wallet ($52k Doble)",
+        packageName = "com.google.android.apps.walletnfcrel",
+        appName = "Google Wallet",
+        title = "RICO RAPIDO",
+        body = "$ 52.000 •••• 8812"
+    ),
+    SimulatorPreset(
         label = "Nómina $4M (Dispara Auto-Ahorro)",
         packageName = "com.todo1.mobile",
         appName = "Bancolombia",
