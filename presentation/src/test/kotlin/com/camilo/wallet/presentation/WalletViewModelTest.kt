@@ -272,12 +272,16 @@ private class InMemoryViewModelTestSettingsRepo : SettingsRepository {
     private val thm = MutableStateFlow(AppThemePreference.SYSTEM)
     private val widgets = MutableStateFlow(DashboardWidgetId.DEFAULT_ORDER)
     private val evoConfig = MutableStateFlow(EvolutionChartConfig())
+    private val groupOrder = MutableStateFlow<List<String>>(emptyList())
+    private val gwLinked = MutableStateFlow<String?>(null)
     override fun observeBaseCurrency() = cur
     override fun observeOfflineFxOnly() = off
     override fun observeThemePreference() = thm
     override fun observeAllowAllFinancialNotificationsInSimulator() = MutableStateFlow(true)
     override fun observeDashboardWidgetOrder() = widgets
     override fun observeEvolutionChartConfig() = evoConfig
+    override fun observeAccountGroupOrder() = groupOrder
+    override fun observeGoogleWalletLinkedAccountId() = gwLinked
     override suspend fun getBaseCurrency() = cur.value
     override suspend fun setBaseCurrency(currency: CurrencyCode) { cur.value = currency }
     override suspend fun isOfflineFxOnly() = off.value
@@ -285,6 +289,9 @@ private class InMemoryViewModelTestSettingsRepo : SettingsRepository {
     override suspend fun setThemePreference(preference: AppThemePreference) { thm.value = preference }
     override suspend fun setDashboardWidgetOrder(order: List<DashboardWidgetId>) { widgets.value = order }
     override suspend fun setEvolutionChartConfig(config: EvolutionChartConfig) { evoConfig.value = config }
+    override suspend fun setAccountGroupOrder(orderedGroupKeys: List<String>) { groupOrder.value = orderedGroupKeys }
+    override suspend fun getGoogleWalletLinkedAccountId(): String? = gwLinked.value
+    override suspend fun setGoogleWalletLinkedAccountId(accountId: String?) { gwLinked.value = accountId }
     override suspend fun hasCompletedInitialSeed() = true
     override suspend fun markInitialSeedCompleted() = Unit
 }

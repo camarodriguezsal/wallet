@@ -32,6 +32,7 @@ data class AccountBalanceOverview(
 )
 
 data class InstitutionBalanceGroup(
+    val groupKey: String,
     val institution: FinancialInstitution?,
     val groupTitle: String,
     val totalInBaseCurrency: Money,
@@ -105,8 +106,9 @@ class ObserveDashboardSummaryUseCase(
             coreFlow,
             auxFlow,
             ledgerRepository.observeAutoContributionRules(),
-            settingsRepository.observeEvolutionChartConfig()
-        ) { core, aux, autoRules, evolutionConfig ->
+            settingsRepository.observeEvolutionChartConfig(),
+            settingsRepository.observeAccountGroupOrder()
+        ) { core, aux, autoRules, evolutionConfig, accountGroupOrder ->
             buildSummary(
                 institutions = core.first,
                 accounts = core.second.filter { !it.isArchived },
@@ -118,6 +120,7 @@ class ObserveDashboardSummaryUseCase(
                 cachedRates = aux.fourth,
                 autoContributionRules = autoRules.filter { it.isEnabled },
                 evolutionConfig = evolutionConfig,
+                accountGroupOrder = accountGroupOrder,
                 referenceYearMonth = referenceYearMonth
             )
         }
@@ -134,6 +137,7 @@ class ObserveDashboardSummaryUseCase(
         cachedRates: List<ExchangeRateQuote>,
         autoContributionRules: List<AutoContributionRule> = emptyList(),
         evolutionConfig: EvolutionChartConfig = EvolutionChartConfig(),
+        accountGroupOrder: List<String> = emptyList(),
         referenceYearMonth: YearMonth = YearMonth.now(),
         referenceDate: LocalDate = LocalDate.now()
     ): DashboardSummary {
@@ -207,6 +211,7 @@ class ObserveDashboardSummaryUseCase(
                 val groupTotalMinor = overviews.sumOf { it.convertedBaseBalance.amountMinor }
                 institutionGroups.add(
                     InstitutionBalanceGroup(
+                        groupKey = inst?.id ?: instId,
                         institution = inst,
                         groupTitle = inst?.name ?: "Otros",
                         totalInBaseCurrency = Money(groupTotalMinor, baseCurrency),
@@ -229,6 +234,7 @@ class ObserveDashboardSummaryUseCase(
                     val cashTotal = cashOverviews.sumOf { it.convertedBaseBalance.amountMinor }
                     institutionGroups.add(
                         InstitutionBalanceGroup(
+                            groupKey = com.camilo.wallet.domain.model.DefaultCatalog.GROUP_KEY_EFECTIVO,
                             institution = null,
                             groupTitle = "Efectivo",
                             totalInBaseCurrency = Money(cashTotal, baseCurrency),
@@ -246,6 +252,7 @@ class ObserveDashboardSummaryUseCase(
                     } ?: otrosOverviews.first()
                     institutionGroups.add(
                         InstitutionBalanceGroup(
+                            groupKey = com.camilo.wallet.domain.model.DefaultCatalog.GROUP_KEY_OTROS,
                             institution = null,
                             groupTitle = "Otros",
                             totalInBaseCurrency = Money(otrosTotal, baseCurrency),
@@ -258,11 +265,15 @@ class ObserveDashboardSummaryUseCase(
             }
         }
 
+        val orderIndexByKey = accountGroupOrder.withIndex().associate { it.value to it.index }
         val sortedInstitutionGroups = institutionGroups.sortedWith(
             compareBy<InstitutionBalanceGroup> { group ->
+                val explicitIdx = orderIndexByKey[group.groupKey]
                 when {
+                    explicitIdx != null -> explicitIdx
+                    accountGroupOrder.isNotEmpty() -> 5_000 + (group.institution?.sortOrder ?: if (group.groupKey == com.camilo.wallet.domain.model.DefaultCatalog.GROUP_KEY_EFECTIVO) 1_000 else 2_000)
                     group.institution != null -> group.institution.sortOrder
-                    group.groupTitle == "Efectivo" -> 10_000
+                    group.groupKey == com.camilo.wallet.domain.model.DefaultCatalog.GROUP_KEY_EFECTIVO -> 10_000
                     else -> 20_000
                 }
             }.thenBy { it.groupTitle.lowercase() }

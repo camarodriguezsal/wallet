@@ -93,10 +93,17 @@ class DeduplicationAndReversalEngine {
                 tx.institutionId != null &&
                 incomingInstitutionId != tx.institutionId
 
+            val existingCameOnlyFromGoogleWallet = linkedNotifs.isNotEmpty() &&
+                linkedNotifs.all { isGoogleWalletPackage(it.packageName) }
+            val incomingIsGoogleWallet = isGoogleWalletPackage(incomingPackage)
+            val googleWalletOverrideAllowed =
+                (existingCameOnlyFromGoogleWallet && !incomingIsGoogleWallet) ||
+                    (incomingIsGoogleWallet && !existingCameOnlyFromGoogleWallet)
+
             // Case A: Cross-channel duplicate (e.g. Google Wallet + Bank App/SMS, or Bank App + SMS) within 5 min.
-            // Even when Google Wallet uses a virtual card token or different merchant text, matching Price + Time
-            // between two different apps without conflicting banks represents the same purchase!
-            if (cameFromDifferentPackage && !conflictingDifferentBanks) {
+            // Even when Google Wallet uses a virtual card token or is linked by default to a different bank,
+            // matching Price + Time between Google Wallet and an official bank notification represents the same purchase!
+            if (cameFromDifferentPackage && (!conflictingDifferentBanks || googleWalletOverrideAllowed)) {
                 return tx
             }
 
@@ -276,5 +283,10 @@ class DeduplicationAndReversalEngine {
         private val GENERIC_REVERSAL_MERCHANTS = setOf(
             "REVERSO DE COMPRA", "COMPRA RECHAZADA", "COMERCIO", "BANCOLOMBIA", "NU COLOMBIA", "DAVIVIENDA"
         )
+
+        fun isGoogleWalletPackage(packageName: String): Boolean {
+            return packageName.equals("com.google.android.apps.walletnfcrel", ignoreCase = true) ||
+                packageName.equals("com.google.android.gms", ignoreCase = true)
+        }
     }
 }

@@ -65,6 +65,7 @@ class ProcessIncomingNotificationUseCase(
         }
         val dateIso = epochMillisToLocalDateIso(input.postedAtEpochMillis)
         val baseCurrency = settingsRepository.getBaseCurrency()
+        val googleWalletLinkedAccountId = settingsRepository.getGoogleWalletLinkedAccountId()
 
         val institutions = ledgerRepository.getInstitutionsSnapshot()
         val accounts = ledgerRepository.getAccountsSnapshot()
@@ -90,7 +91,8 @@ class ProcessIncomingNotificationUseCase(
             categories = categories,
             merchantRules = merchantRules,
             tokenCountsByCategory = tokenCounts,
-            defaultFallbackCurrency = baseCurrency
+            defaultFallbackCurrency = baseCurrency,
+            googleWalletDefaultAccountId = googleWalletLinkedAccountId
         )) {
             is NlpParseOutcome.IgnoredNoise -> {
                 val record = NotificationRecord(
@@ -274,15 +276,24 @@ class ProcessIncomingNotificationUseCase(
             rateLookup = syncRateLookup
         )
         if (duplicateTx != null) {
-            // If the earlier notification landed in "Otros" (e.g. Google Wallet virtual token without bank match)
-            // and this second notification identifies a real bank account (e.g. Davivienda *0469), upgrade it!
+            // If the earlier notification came only from Google Wallet (whether routed to "Otros" or to a
+            // default linked Google Wallet account) and this second notification is an official bank SMS/push
+            // identifying a concrete bank account (e.g. Davivienda *0469), upgrade to the real bank account!
             val incomingAcct = event.matchedAccount
-            val shouldUpgradeFromOtros = (duplicateTx.accountId == com.camilo.wallet.domain.model.DefaultCatalog.ACCT_OTROS_ID ||
-                duplicateTx.institutionId == null) &&
+            val existingLinkedNotifs = duplicateTx.linkedNotificationIds.mapNotNull { notificationsById[it] }
+            val existingCameOnlyFromGoogleWallet = existingLinkedNotifs.isNotEmpty() &&
+                existingLinkedNotifs.all { DeduplicationAndReversalEngine.isGoogleWalletPackage(it.packageName) }
+            val incomingIsGoogleWallet = DeduplicationAndReversalEngine.isGoogleWalletPackage(input.packageName)
+
+            val shouldUpgradeAccount = (
+                duplicateTx.accountId == com.camilo.wallet.domain.model.DefaultCatalog.ACCT_OTROS_ID ||
+                    duplicateTx.institutionId == null ||
+                    (existingCameOnlyFromGoogleWallet && !incomingIsGoogleWallet)
+                ) &&
                 incomingAcct != null &&
                 incomingAcct.id != com.camilo.wallet.domain.model.DefaultCatalog.ACCT_OTROS_ID
 
-            val enrichedTx = if (shouldUpgradeFromOtros) {
+            val enrichedTx = if (shouldUpgradeAccount) {
                 val upgradedRate = resolveRate(duplicateTx.originalMoney.currency, incomingAcct.currency)
                 val upgradedAccountMoney = duplicateTx.originalMoney.convertTo(incomingAcct.currency, upgradedRate)
                 val betterMerchant = if (duplicateTx.merchantName in setOf("COMERCIO", "GOOGLE WALLET") &&

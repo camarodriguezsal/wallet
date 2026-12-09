@@ -21,6 +21,8 @@ object DefaultCatalog {
 
     const val ACCT_OTROS_ID = "acct_otros_unassigned"
     const val ACCT_CASH_COP_ID = "acct_cash_cop"
+    const val GROUP_KEY_EFECTIVO = "standalone_efectivo"
+    const val GROUP_KEY_OTROS = "standalone_otros"
     const val OTROS_COLOR_HEX = 0xFF607D8BL
     const val CASH_COLOR_HEX = 0xFF2E7D32L
 
@@ -280,6 +282,28 @@ object DefaultCatalog {
             iconKey = "bank"
         ),
         FinancialInstitution(
+            id = "inst_occidente",
+            institutionKey = "banco_occidente",
+            name = "Banco de Occidente",
+            countryCode = "CO",
+            linkedPackageNames = listOf("com.grupoaval.log.bancamovil", "com.grupoaval.boccidente.bancamovil"),
+            smsSenders = listOf("banco de occidente", "boccidente", "occidente"),
+            routingMode = InstitutionRoutingMode.SUBACCOUNTS_WITH_SUGGESTIONS,
+            colorHex = 0xFF1976D2L,
+            iconKey = "bank"
+        ),
+        FinancialInstitution(
+            id = "inst_falabella",
+            institutionKey = "banco_falabella",
+            name = "Banco Falabella",
+            countryCode = "CO",
+            linkedPackageNames = listOf("com.bancofalabella.mobile.co", "cl.bancofalabella.bfchile"),
+            smsSenders = listOf("banco falabella", "falabella", "cmr"),
+            routingMode = InstitutionRoutingMode.SUBACCOUNTS_WITH_SUGGESTIONS,
+            colorHex = 0xFF388E3CL,
+            iconKey = "credit_card"
+        ),
+        FinancialInstitution(
             id = "inst_colpatria",
             institutionKey = "colpatria",
             name = "Scotiabank Colpatria",
@@ -288,6 +312,50 @@ object DefaultCatalog {
             smsSenders = listOf("colpatria", "scotiabank"),
             routingMode = InstitutionRoutingMode.SUBACCOUNTS_WITH_SUGGESTIONS,
             colorHex = 0xFFC62828L,
+            iconKey = "bank"
+        ),
+        FinancialInstitution(
+            id = "inst_itau",
+            institutionKey = "itau_co",
+            name = "Itaú Colombia",
+            countryCode = "CO",
+            linkedPackageNames = listOf("com.itauco.personalbank"),
+            smsSenders = listOf("itau"),
+            routingMode = InstitutionRoutingMode.SUBACCOUNTS_WITH_SUGGESTIONS,
+            colorHex = 0xFFEF6C00L,
+            iconKey = "bank"
+        ),
+        FinancialInstitution(
+            id = "inst_caja_social",
+            institutionKey = "banco_caja_social",
+            name = "Banco Caja Social",
+            countryCode = "CO",
+            linkedPackageNames = listOf("com.bancocajasocial.bcs"),
+            smsSenders = listOf("caja social", "bcs"),
+            routingMode = InstitutionRoutingMode.SUBACCOUNTS_WITH_SUGGESTIONS,
+            colorHex = 0xFF0288D1L,
+            iconKey = "bank"
+        ),
+        FinancialInstitution(
+            id = "inst_av_villas",
+            institutionKey = "av_villas",
+            name = "AV Villas",
+            countryCode = "CO",
+            linkedPackageNames = listOf("com.avvillas.bancamovil"),
+            smsSenders = listOf("av villas", "avvillas"),
+            routingMode = InstitutionRoutingMode.SUBACCOUNTS_WITH_SUGGESTIONS,
+            colorHex = 0xFFD32F2FL,
+            iconKey = "bank"
+        ),
+        FinancialInstitution(
+            id = "inst_popular",
+            institutionKey = "banco_popular",
+            name = "Banco Popular",
+            countryCode = "CO",
+            linkedPackageNames = listOf("com.grupoaval.bancopopular"),
+            smsSenders = listOf("banco popular"),
+            routingMode = InstitutionRoutingMode.SUBACCOUNTS_WITH_SUGGESTIONS,
+            colorHex = 0xFF2E7D32L,
             iconKey = "bank"
         ),
         FinancialInstitution(
@@ -300,6 +368,50 @@ object DefaultCatalog {
             routingMode = InstitutionRoutingMode.SUBACCOUNTS_WITH_SUGGESTIONS,
             colorHex = 0xFFFF5722L,
             iconKey = "credit_card"
+        ),
+        FinancialInstitution(
+            id = "inst_uala",
+            institutionKey = "uala_co",
+            name = "Ualá",
+            countryCode = "CO",
+            linkedPackageNames = listOf("ar.com.uala"),
+            smsSenders = listOf("uala"),
+            routingMode = InstitutionRoutingMode.GLOBAL_ONLY,
+            colorHex = 0xFF1E88E5L,
+            iconKey = "wallet"
+        ),
+        FinancialInstitution(
+            id = "inst_pibank",
+            institutionKey = "pibank_co",
+            name = "Pibank",
+            countryCode = "CO",
+            linkedPackageNames = listOf("co.pibank.app"),
+            smsSenders = listOf("pibank"),
+            routingMode = InstitutionRoutingMode.GLOBAL_ONLY,
+            colorHex = 0xFF00897BL,
+            iconKey = "bank"
+        ),
+        FinancialInstitution(
+            id = "inst_littio",
+            institutionKey = "littio",
+            name = "Littio",
+            countryCode = "CO",
+            linkedPackageNames = listOf("co.littio.app"),
+            smsSenders = listOf("littio"),
+            routingMode = InstitutionRoutingMode.SUBACCOUNTS_WITH_SUGGESTIONS,
+            colorHex = 0xFF3949ABL,
+            iconKey = "wallet"
+        ),
+        FinancialInstitution(
+            id = "inst_global66",
+            institutionKey = "global66",
+            name = "Global66",
+            countryCode = "CO",
+            linkedPackageNames = listOf("com.global66.app"),
+            smsSenders = listOf("global66"),
+            routingMode = InstitutionRoutingMode.SUBACCOUNTS_WITH_SUGGESTIONS,
+            colorHex = 0xFF00ACC1L,
+            iconKey = "wallet"
         )
     )
 }

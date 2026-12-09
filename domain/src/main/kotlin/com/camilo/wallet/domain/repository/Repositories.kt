@@ -83,6 +83,8 @@ interface SettingsRepository {
     fun observeAllowAllFinancialNotificationsInSimulator(): Flow<Boolean>
     fun observeDashboardWidgetOrder(): Flow<List<DashboardWidgetId>>
     fun observeEvolutionChartConfig(): Flow<EvolutionChartConfig>
+    fun observeAccountGroupOrder(): Flow<List<String>>
+    fun observeGoogleWalletLinkedAccountId(): Flow<String?>
 
     suspend fun getBaseCurrency(): CurrencyCode
     suspend fun setBaseCurrency(currency: CurrencyCode)
@@ -91,6 +93,9 @@ interface SettingsRepository {
     suspend fun setThemePreference(preference: AppThemePreference)
     suspend fun setDashboardWidgetOrder(order: List<DashboardWidgetId>)
     suspend fun setEvolutionChartConfig(config: EvolutionChartConfig)
+    suspend fun setAccountGroupOrder(orderedGroupKeys: List<String>)
+    suspend fun getGoogleWalletLinkedAccountId(): String?
+    suspend fun setGoogleWalletLinkedAccountId(accountId: String?)
     suspend fun hasCompletedInitialSeed(): Boolean
     suspend fun markInitialSeedCompleted()
 }

@@ -11,7 +11,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Badge
@@ -52,7 +51,6 @@ private enum class MainTab(val title: String, val icon: ImageVector) {
     DASHBOARD("Inicio", Icons.Default.Dashboard),
     ACCOUNTS("Cuentas", Icons.Default.AccountBalanceWallet),
     TRANSACTIONS("Historial", Icons.AutoMirrored.Filled.ReceiptLong),
-    NLP_INBOX("NLP", Icons.Default.AutoAwesome),
     SETTINGS("Ajustes", Icons.Default.Settings)
 }
 
@@ -67,10 +65,20 @@ fun WalletAppRoot(
 
     var currentTab by rememberSaveable { mutableStateOf(MainTab.DASHBOARD) }
     var tabBackStack by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var focusedAccountGroupKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var focusedAccountFromDashboard by rememberSaveable { mutableStateOf(false) }
+    var openNlpInSettings by rememberSaveable { mutableStateOf(false) }
     var showAddTxDialog by rememberSaveable { mutableStateOf(false) }
     var pendingFileExport by remember { mutableStateOf<WalletUiEffect.RequestSaveFile?>(null) }
 
     val navigateToTab: (MainTab) -> Unit = { target ->
+        if (target == MainTab.ACCOUNTS) {
+            focusedAccountGroupKey = null
+            focusedAccountFromDashboard = false
+        }
+        if (target == MainTab.SETTINGS) {
+            openNlpInSettings = false
+        }
         if (target != currentTab) {
             tabBackStack = if (target == MainTab.DASHBOARD) {
                 emptyList()
@@ -81,8 +89,42 @@ fun WalletAppRoot(
         }
     }
 
-    // Back gesture returns to the previous tab (e.g. Cuentas -> Inicio) instead of exiting the app!
-    BackHandler(enabled = currentTab != MainTab.DASHBOARD || tabBackStack.isNotEmpty()) {
+    val navigateToNlpFromDashboard: () -> Unit = {
+        openNlpInSettings = true
+        if (currentTab != MainTab.SETTINGS) {
+            tabBackStack = (tabBackStack.filterNot { it == MainTab.SETTINGS.name } + currentTab.name).takeLast(6)
+            currentTab = MainTab.SETTINGS
+        }
+    }
+
+    val navigateToAccountGroupFromDashboard: (String) -> Unit = { groupKey ->
+        focusedAccountGroupKey = groupKey
+        focusedAccountFromDashboard = true
+        if (currentTab != MainTab.ACCOUNTS) {
+            tabBackStack = (tabBackStack.filterNot { it == MainTab.ACCOUNTS.name } + currentTab.name).takeLast(6)
+            currentTab = MainTab.ACCOUNTS
+        }
+    }
+
+    // Back gesture returns to the previous screen (e.g. Lulo Bank -> Inicio or all accounts) instead of exiting!
+    BackHandler(
+        enabled = currentTab != MainTab.DASHBOARD || tabBackStack.isNotEmpty() || focusedAccountGroupKey != null
+    ) {
+        if (currentTab == MainTab.ACCOUNTS && focusedAccountGroupKey != null) {
+            val cameFromDashboard = focusedAccountFromDashboard
+            focusedAccountGroupKey = null
+            focusedAccountFromDashboard = false
+            if (cameFromDashboard) {
+                val previousName = tabBackStack.lastOrNull()
+                if (previousName != null) {
+                    tabBackStack = tabBackStack.dropLast(1)
+                    currentTab = runCatching { MainTab.valueOf(previousName) }.getOrDefault(MainTab.DASHBOARD)
+                } else {
+                    currentTab = MainTab.DASHBOARD
+                }
+            }
+            return@BackHandler
+        }
         val previousName = tabBackStack.lastOrNull()
         if (previousName != null) {
             tabBackStack = tabBackStack.dropLast(1)
@@ -173,7 +215,7 @@ fun WalletAppRoot(
                 NavigationBar {
                     MainTab.entries.forEach { tab ->
                         val badgeCount = when (tab) {
-                            MainTab.NLP_INBOX -> pendingInboxCount
+                            MainTab.SETTINGS -> pendingInboxCount
                             MainTab.ACCOUNTS -> pendingSubAccountsCount
                             else -> 0
                         }
@@ -212,14 +254,24 @@ fun WalletAppRoot(
                         state = state,
                         contentPadding = innerPadding,
                         onAction = viewModel::onAction,
-                        onNavigateToInbox = { navigateToTab(MainTab.NLP_INBOX) },
+                        onNavigateToInbox = navigateToNlpFromDashboard,
                         onNavigateToAccounts = { navigateToTab(MainTab.ACCOUNTS) },
+                        onNavigateToAccountGroup = navigateToAccountGroupFromDashboard,
                         onOpenNotificationAccessSettings = openNotificationSettings
                     )
 
                     MainTab.ACCOUNTS -> AccountsScreen(
                         state = state,
                         contentPadding = innerPadding,
+                        focusedGroupKey = focusedAccountGroupKey,
+                        onSelectFocusedGroup = { groupKey ->
+                            focusedAccountGroupKey = groupKey
+                            if (groupKey == null) {
+                                focusedAccountFromDashboard = false
+                            } else {
+                                focusedAccountFromDashboard = false
+                            }
+                        },
                         onAction = viewModel::onAction
                     )
 
@@ -229,15 +281,11 @@ fun WalletAppRoot(
                         onAction = viewModel::onAction
                     )
 
-                    MainTab.NLP_INBOX -> InboxAndNlpScreen(
-                        state = state,
-                        contentPadding = innerPadding,
-                        onAction = viewModel::onAction
-                    )
-
                     MainTab.SETTINGS -> SettingsScreen(
                         state = state,
                         contentPadding = innerPadding,
+                        openNlpDirectly = openNlpInSettings,
+                        onConsumeOpenNlpDirectly = { openNlpInSettings = false },
                         onAction = viewModel::onAction,
                         onOpenNotificationAccessSettings = openNotificationSettings,
                         onRequestImportJsonFile = {

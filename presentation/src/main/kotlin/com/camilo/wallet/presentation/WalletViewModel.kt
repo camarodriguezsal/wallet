@@ -68,6 +68,7 @@ data class WalletUiState(
     val themePreference: AppThemePreference = AppThemePreference.SYSTEM,
     val dashboardWidgetOrder: List<DashboardWidgetId> = DashboardWidgetId.DEFAULT_ORDER,
     val evolutionChartConfig: EvolutionChartConfig = EvolutionChartConfig(),
+    val googleWalletLinkedAccountId: String? = null,
     val isRefreshingFx: Boolean = false,
     val previewFxRate: Double = 1.0
 )
@@ -106,6 +107,14 @@ sealed interface WalletAction {
         val institutionId: String,
         val institutionName: String,
         val moveTransactionsToOtros: Boolean
+    ) : WalletAction
+
+    data class UpdateInstitution(
+        val institution: FinancialInstitution,
+        val newName: String,
+        val newColorHex: Long,
+        val linkedPackageNames: List<String>,
+        val smsSenders: List<String>
     ) : WalletAction
 
     data class ToggleInstitutionRoutingMode(
@@ -206,7 +215,9 @@ sealed interface WalletAction {
         val triggerType: AutoContributionTriggerType,
         val frequency: ContributionFrequency,
         val dayOfMonth: Int,
+        val dayOfWeek: Int = LocalDate.now().dayOfWeek.value,
         val customIntervalDays: Int,
+        val customStartDateIso: String? = null,
         val fixedMoney: Money,
         val executeFirstTodayIfCalendar: Boolean,
         val incomeTriggerAccountId: String?,
@@ -225,9 +236,11 @@ sealed interface WalletAction {
     data class DeleteAutoContributionRule(val ruleId: String) : WalletAction
 
     data class ReorderInstitutions(val orderedInstitutionIds: List<String>) : WalletAction
+    data class ReorderAccountGroups(val orderedGroupKeys: List<String>) : WalletAction
     data class ReorderAccounts(val orderedAccountIds: List<String>) : WalletAction
     data class ReorderDashboardWidgets(val orderedWidgets: List<DashboardWidgetId>) : WalletAction
     data class UpdateEvolutionConfig(val config: EvolutionChartConfig) : WalletAction
+    data class SetGoogleWalletLinkedAccount(val accountId: String?) : WalletAction
 }
 
 class WalletViewModel(
@@ -280,8 +293,11 @@ class WalletViewModel(
 
     private val dashboardPrefsFlow = combine(
         settingsRepository.observeDashboardWidgetOrder(),
-        settingsRepository.observeEvolutionChartConfig()
-    ) { widgetOrder, evoConfig -> widgetOrder to evoConfig }
+        settingsRepository.observeEvolutionChartConfig(),
+        settingsRepository.observeGoogleWalletLinkedAccountId()
+    ) { widgetOrder, evoConfig, gwAccountId ->
+        DashboardPrefsBundle(widgetOrder, evoConfig, gwAccountId)
+    }
 
     val uiState: StateFlow<WalletUiState> = combine(
         ledgerBundleFlow,
@@ -305,8 +321,9 @@ class WalletViewModel(
             baseCurrency = config.baseCurrency,
             offlineFxOnly = config.offlineFxOnly,
             themePreference = config.theme,
-            dashboardWidgetOrder = dashPrefs.first,
-            evolutionChartConfig = dashPrefs.second,
+            dashboardWidgetOrder = dashPrefs.widgetOrder,
+            evolutionChartConfig = dashPrefs.evolutionConfig,
+            googleWalletLinkedAccountId = dashPrefs.googleWalletLinkedAccountId,
             isRefreshingFx = transient.isRefreshingFx,
             previewFxRate = transient.previewFxRate
         )
@@ -394,13 +411,15 @@ class WalletViewModel(
                 val key = action.institutionKeyOverride?.takeIf { it.isNotBlank() }
                     ?: action.name.trim().lowercase().replace(Regex("""[^a-z0-9]+"""), "_")
                 val instId = "inst_${key}_${UUID.randomUUID().toString().take(4)}"
+                val cleanPackages = action.linkedPackageNames.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+                val cleanSenders = action.smsSenders.map { it.trim() }.filter { it.isNotBlank() }.distinct()
                 val inst = FinancialInstitution(
                     id = instId,
                     institutionKey = key,
                     name = action.name.trim(),
                     countryCode = action.countryCode.uppercase().ifBlank { "CO" },
-                    linkedPackageNames = action.linkedPackageNames,
-                    smsSenders = action.smsSenders,
+                    linkedPackageNames = cleanPackages,
+                    smsSenders = cleanSenders,
                     routingMode = action.routingMode,
                     colorHex = action.colorHex
                 )
@@ -417,7 +436,23 @@ class WalletViewModel(
                         colorHex = action.colorHex
                     )
                 )
+                ensureLinkedAppsMonitored(cleanPackages, inst)
                 _effects.emit(WalletUiEffect.ShowSnackbar("Banco '${inst.name}' creado"))
+            }
+
+            is WalletAction.UpdateInstitution -> viewModelScope.launch {
+                val trimmedName = action.newName.trim().ifBlank { action.institution.name }
+                val cleanPackages = action.linkedPackageNames.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+                val cleanSenders = action.smsSenders.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+                val updated = action.institution.copy(
+                    name = trimmedName,
+                    colorHex = action.newColorHex,
+                    linkedPackageNames = cleanPackages,
+                    smsSenders = cleanSenders
+                )
+                ledgerRepository.upsertInstitution(updated)
+                ensureLinkedAppsMonitored(cleanPackages, updated)
+                _effects.emit(WalletUiEffect.ShowSnackbar("Banco '${updated.name}' actualizado"))
             }
 
             is WalletAction.DeleteInstitution -> viewModelScope.launch {
@@ -631,15 +666,19 @@ class WalletViewModel(
 
             is WalletAction.CreateAutoContributionRule -> viewModelScope.launch {
                 val today = LocalDate.now()
+                val chosenDayOfWeek = action.dayOfWeek.coerceIn(1, 7)
                 val initialNextDate = if (action.triggerType == AutoContributionTriggerType.SCHEDULED_CALENDAR) {
-                    if (action.executeFirstTodayIfCalendar) {
-                        today
-                    } else {
-                        ContributionScheduleCalculator.computeInitialDateOnOrAfter(
+                    val parsedCustomStart = action.customStartDateIso?.let { iso ->
+                        runCatching { LocalDate.parse(iso) }.getOrNull()
+                    }
+                    when {
+                        action.frequency == ContributionFrequency.CUSTOM_DAYS && parsedCustomStart != null -> parsedCustomStart
+                        action.executeFirstTodayIfCalendar -> today
+                        else -> ContributionScheduleCalculator.computeInitialDateOnOrAfter(
                             today = today,
                             frequency = action.frequency,
                             dayOfMonth = action.dayOfMonth,
-                            dayOfWeek = today.dayOfWeek.value
+                            dayOfWeek = chosenDayOfWeek
                         )
                     }.toString()
                 } else {
@@ -657,7 +696,7 @@ class WalletViewModel(
                     triggerType = action.triggerType,
                     frequency = action.frequency,
                     dayOfMonth = action.dayOfMonth.coerceIn(1, 31),
-                    dayOfWeek = today.dayOfWeek.value,
+                    dayOfWeek = chosenDayOfWeek,
                     customIntervalDays = action.customIntervalDays.coerceAtLeast(1),
                     fixedMoney = action.fixedMoney,
                     nextExecutionDateIso = initialNextDate,
@@ -710,6 +749,17 @@ class WalletViewModel(
                 ledgerRepository.updateInstitutionsOrder(action.orderedInstitutionIds)
             }
 
+            is WalletAction.ReorderAccountGroups -> viewModelScope.launch {
+                settingsRepository.setAccountGroupOrder(action.orderedGroupKeys)
+                val instIds = action.orderedGroupKeys.filterNot {
+                    it == com.camilo.wallet.domain.model.DefaultCatalog.GROUP_KEY_EFECTIVO ||
+                        it == com.camilo.wallet.domain.model.DefaultCatalog.GROUP_KEY_OTROS
+                }
+                if (instIds.isNotEmpty()) {
+                    ledgerRepository.updateInstitutionsOrder(instIds)
+                }
+            }
+
             is WalletAction.ReorderAccounts -> viewModelScope.launch {
                 ledgerRepository.updateAccountsOrder(action.orderedAccountIds)
             }
@@ -721,6 +771,41 @@ class WalletViewModel(
             is WalletAction.UpdateEvolutionConfig -> viewModelScope.launch {
                 settingsRepository.setEvolutionChartConfig(action.config)
             }
+
+            is WalletAction.SetGoogleWalletLinkedAccount -> viewModelScope.launch {
+                settingsRepository.setGoogleWalletLinkedAccountId(action.accountId)
+                val msg = if (action.accountId.isNullOrBlank()) {
+                    "Google Wallet sin enlazar: los pagos solitarios irán a Otros"
+                } else {
+                    val acctName = ledgerRepository.getAccountsSnapshot()
+                        .firstOrNull { it.id == action.accountId }?.name ?: "la cuenta elegida"
+                    "Google Wallet enlazado a '$acctName'"
+                }
+                _effects.emit(WalletUiEffect.ShowSnackbar(msg))
+            }
+        }
+    }
+
+    private suspend fun ensureLinkedAppsMonitored(
+        packageNames: List<String>,
+        institution: FinancialInstitution
+    ) {
+        if (packageNames.isEmpty()) return
+        val existingByPkg = ledgerRepository.getMonitoredAppsSnapshot().associateBy { it.packageName }
+        val installedByPkg = transientState.value.installedApps.associateBy { it.packageName }
+        packageNames.forEach { pkg ->
+            val displayName = installedByPkg[pkg]?.displayName
+                ?: existingByPkg[pkg]?.displayName
+                ?: institution.name
+            ledgerRepository.upsertMonitoredApp(
+                MonitoredAppConfig(
+                    packageName = pkg,
+                    displayName = displayName,
+                    isEnabled = true,
+                    isLikelyFinancialOrSms = true,
+                    linkedInstitutionId = institution.id
+                )
+            )
         }
     }
 
@@ -755,5 +840,11 @@ class WalletViewModel(
         val baseCurrency: CurrencyCode,
         val offlineFxOnly: Boolean,
         val theme: AppThemePreference
+    )
+
+    private data class DashboardPrefsBundle(
+        val widgetOrder: List<DashboardWidgetId>,
+        val evolutionConfig: EvolutionChartConfig,
+        val googleWalletLinkedAccountId: String?
     )
 }

@@ -188,6 +188,11 @@ class WalletLedgerRepositoryImpl(
         dao.getAutoContributionRules()
             .filter { it.targetAccountId in deletedAccountIds || it.sourceAccountId in deletedAccountIds }
             .forEach { dao.deleteAutoContributionRule(it.id) }
+        // Clear Google Wallet link if the linked account was deleted so it safely falls back to "Otros"
+        val currentGwLinked = settingsRepository.getGoogleWalletLinkedAccountId()
+        if (currentGwLinked != null && currentGwLinked in deletedAccountIds) {
+            settingsRepository.setGoogleWalletLinkedAccountId(null)
+        }
     }
 
     private suspend fun ensureOtrosAccountExists() {

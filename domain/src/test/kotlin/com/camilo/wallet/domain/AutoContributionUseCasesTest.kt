@@ -234,4 +234,41 @@ class AutoContributionUseCasesTest {
         assertThat(updatedRule.nextExecutionDateIso).isEqualTo("2027-01-15")
         assertThat(updatedRule.incomeCategoryId).isEqualTo(null)
     }
+
+    @Test
+    fun `respects chosen weekday for WEEKLY rules and explicit future start date for CUSTOM_DAYS`() = runTest {
+        ledgerRepo.ensureSeeded()
+
+        // 1. Weekly rule on Wednesday (dayOfWeek = 3) computed from Monday 2026-12-07 -> starts 2026-12-09
+        val initialWed = com.camilo.wallet.domain.usecase.ContributionScheduleCalculator.computeInitialDateOnOrAfter(
+            today = LocalDate.of(2026, 12, 7),
+            frequency = ContributionFrequency.WEEKLY,
+            dayOfMonth = 1,
+            dayOfWeek = 3
+        )
+        assertThat(initialWed).isEqualTo(LocalDate.of(2026, 12, 9))
+
+        // 2. CUSTOM_DAYS every 10 days starting on 2026-12-20 -> does NOT fire on Dec 15, fires on Dec 20, next = Dec 30
+        val customRule = AutoContributionRule(
+            id = "rule_custom_10d",
+            name = "Ahorro cada 10 días",
+            targetAccountId = "acct_global_lulo",
+            fundingMode = AutoContributionFundingMode.OWN_ACCOUNT_TRANSFER,
+            sourceAccountId = "acct_global_bancolombia",
+            triggerType = AutoContributionTriggerType.SCHEDULED_CALENDAR,
+            frequency = ContributionFrequency.CUSTOM_DAYS,
+            customIntervalDays = 10,
+            fixedMoney = Money(10_000_000L, CurrencyCode.COP),
+            nextExecutionDateIso = "2026-12-20"
+        )
+        ledgerRepo.upsertAutoContributionRule(customRule)
+
+        val beforeStart = evaluateScheduled(today = LocalDate.of(2026, 12, 15))
+        assertThat(beforeStart).hasSize(0)
+
+        val onStart = evaluateScheduled(today = LocalDate.of(2026, 12, 20))
+        assertThat(onStart).hasSize(1)
+        val afterStartRule = ledgerRepo.getAutoContributionRulesSnapshot().first { it.id == "rule_custom_10d" }
+        assertThat(afterStartRule.nextExecutionDateIso).isEqualTo("2026-12-30")
+    }
 }

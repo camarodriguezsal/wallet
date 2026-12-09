@@ -256,6 +256,8 @@ class FakeSettingsRepository(
     private val allowSimulator = MutableStateFlow(true)
     private val widgetOrder = MutableStateFlow(DashboardWidgetId.DEFAULT_ORDER)
     private val evolutionConfig = MutableStateFlow(EvolutionChartConfig())
+    private val accountGroupOrder = MutableStateFlow<List<String>>(emptyList())
+    private val googleWalletLinkedAccountId = MutableStateFlow<String?>(null)
     private var initialSeedDone = false
 
     override fun observeBaseCurrency(): Flow<CurrencyCode> = baseCurrency
@@ -264,6 +266,8 @@ class FakeSettingsRepository(
     override fun observeAllowAllFinancialNotificationsInSimulator(): Flow<Boolean> = allowSimulator
     override fun observeDashboardWidgetOrder(): Flow<List<DashboardWidgetId>> = widgetOrder
     override fun observeEvolutionChartConfig(): Flow<EvolutionChartConfig> = evolutionConfig
+    override fun observeAccountGroupOrder(): Flow<List<String>> = accountGroupOrder
+    override fun observeGoogleWalletLinkedAccountId(): Flow<String?> = googleWalletLinkedAccountId
 
     override suspend fun getBaseCurrency(): CurrencyCode = baseCurrency.value
     override suspend fun setBaseCurrency(currency: CurrencyCode) {
@@ -285,6 +289,16 @@ class FakeSettingsRepository(
 
     override suspend fun setEvolutionChartConfig(config: EvolutionChartConfig) {
         evolutionConfig.value = config
+    }
+
+    override suspend fun setAccountGroupOrder(orderedGroupKeys: List<String>) {
+        accountGroupOrder.value = orderedGroupKeys
+    }
+
+    override suspend fun getGoogleWalletLinkedAccountId(): String? = googleWalletLinkedAccountId.value
+
+    override suspend fun setGoogleWalletLinkedAccountId(accountId: String?) {
+        googleWalletLinkedAccountId.value = accountId
     }
 
     override suspend fun hasCompletedInitialSeed(): Boolean = initialSeedDone

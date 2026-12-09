@@ -58,7 +58,8 @@ class OnDeviceFinancialNlpEngine(
         categories: List<Category>,
         merchantRules: List<MerchantMemoryRule>,
         tokenCountsByCategory: Map<String, Map<String, Int>>,
-        defaultFallbackCurrency: CurrencyCode = CurrencyCode.COP
+        defaultFallbackCurrency: CurrencyCode = CurrencyCode.COP,
+        googleWalletDefaultAccountId: String? = null
     ): NlpParseOutcome {
         val combinedRaw = listOf(input.title.trim(), input.body.trim())
             .filter { it.isNotBlank() }
@@ -97,8 +98,12 @@ class OnDeviceFinancialNlpEngine(
             packageName = input.packageName,
             normalizedText = normalizedText,
             matchedSpec = matchedSpec,
-            userInstitutions = userInstitutions
+            userInstitutions = userInstitutions,
+            isSmsApp = isSmsApp
         )
+
+        val isGoogleWallet = matchedSpec?.institutionKey == "google_wallet" ||
+            input.packageName.equals("com.google.android.apps.walletnfcrel", ignoreCase = true)
 
         // 4. Extract Account / Card last digits early so card currency & institution can inform parsing
         val extractedDigits = extractAccountDigits(combinedRaw, matchedSpec)
@@ -109,14 +114,23 @@ class OnDeviceFinancialNlpEngine(
         } else {
             null
         }
+        val googleWalletLinkedAccount = if (isGoogleWallet && !googleWalletDefaultAccountId.isNullOrBlank()) {
+            userAccounts.firstOrNull { !it.isArchived && it.id == googleWalletDefaultAccountId }
+        } else {
+            null
+        }
         val effectiveUserInstitution = matchedUserInstitution
             ?: cardMatchedByDigits?.institutionId?.let { instId ->
+                userInstitutions.firstOrNull { it.id == instId }
+            }
+            ?: googleWalletLinkedAccount?.institutionId?.let { instId ->
                 userInstitutions.firstOrNull { it.id == instId }
             }
 
         // 5. Extract primary amount & currency (for GLOBAL wallets like Google Wallet, bare '$' uses card/country currency!)
         val effectiveDefaultCurrency = when {
-            matchedPack.countryCode == "GLOBAL" -> cardMatchedByDigits?.currency ?: defaultFallbackCurrency
+            matchedPack.countryCode == "GLOBAL" ->
+                cardMatchedByDigits?.currency ?: googleWalletLinkedAccount?.currency ?: defaultFallbackCurrency
             else -> matchedPack.defaultCurrency
         }
         val extractedMoney = MoneyParser.extractPrimaryAmount(
@@ -126,8 +140,6 @@ class OnDeviceFinancialNlpEngine(
             ?: return NlpParseOutcome.IgnoredNoise("no_monetary_amount_found")
 
         // 6. Classify Intent & Lifecycle (Order matters: DECLINED -> REVERSAL -> CARD_PAYMENT -> TRANSFER_OUT -> INCOME -> EXPENSE)
-        val isGoogleWallet = matchedSpec?.institutionKey == "google_wallet" ||
-            input.packageName.equals("com.google.android.apps.walletnfcrel", ignoreCase = true)
         val intent = classifyIntent(normalizedText, packs, isGoogleWallet = isGoogleWallet)
             ?: return NlpParseOutcome.IgnoredNoise("no_transactional_intent")
 
@@ -152,7 +164,9 @@ class OnDeviceFinancialNlpEngine(
             userAccounts = userAccounts.filter { !it.isArchived },
             ignoredDigitsByInstitution = ignoredSubAccountDigitsByInstitution,
             merchantRules = merchantRules,
-            cleanedMerchant = cleanedMerchant
+            cleanedMerchant = cleanedMerchant,
+            isGoogleWallet = isGoogleWallet,
+            googleWalletLinkedAccount = googleWalletLinkedAccount
         )
 
         // 9. Detect if destination of transfer / card payment references another own account!
@@ -296,17 +310,22 @@ class OnDeviceFinancialNlpEngine(
         packageName: String,
         normalizedText: String,
         matchedSpec: InstitutionNlpSpec?,
-        userInstitutions: List<FinancialInstitution>
+        userInstitutions: List<FinancialInstitution>,
+        isSmsApp: Boolean = false
     ): FinancialInstitution? {
+        // Priority 1: Explicit app package link configured by the user (for non-SMS direct app notifications)
+        if (!isSmsApp) {
+            userInstitutions.firstOrNull { inst ->
+                inst.linkedPackageNames.any { it.equals(packageName, ignoreCase = true) }
+            }?.let { return it }
+        }
+        // Priority 2: Built-in rule pack institution key match
         if (matchedSpec != null) {
             userInstitutions.firstOrNull {
                 it.institutionKey.equals(matchedSpec.institutionKey, ignoreCase = true)
             }?.let { return it }
         }
-        userInstitutions.firstOrNull { inst ->
-            inst.linkedPackageNames.any { it.equals(packageName, ignoreCase = true) }
-        }?.let { return it }
-
+        // Priority 3: Bank name or SMS sender keywords in the notification body/title
         return userInstitutions.firstOrNull { inst ->
             val normName = TextNormalizer.normalizeForMatching(inst.name)
             (normName.length >= 3 && normalizedText.contains(normName)) ||
@@ -403,7 +422,9 @@ class OnDeviceFinancialNlpEngine(
         userAccounts: List<Account>,
         ignoredDigitsByInstitution: Map<String, Set<String>>,
         merchantRules: List<MerchantMemoryRule>,
-        cleanedMerchant: String
+        cleanedMerchant: String,
+        isGoogleWallet: Boolean = false,
+        googleWalletLinkedAccount: Account? = null
     ): AccountRoutingDecision {
         // 1. Exact digits match within matched institution (or across all accounts, e.g. Google Wallet Visa *1234!)
         if (!extractedDigits.isNullOrBlank()) {
@@ -422,6 +443,21 @@ class OnDeviceFinancialNlpEngine(
             if (exactSubAccount != null) {
                 return AccountRoutingDecision(exactSubAccount, isUnrecognizedSubAccountDigits = false)
             }
+        }
+
+        // 1b. If notification came from Google Wallet with no matching physical card digits,
+        // use the user's explicitly linked Google Wallet account/bank/card (or fall back to "Otros" if unlinked!).
+        if (isGoogleWallet) {
+            if (googleWalletLinkedAccount != null) {
+                return AccountRoutingDecision(
+                    account = googleWalletLinkedAccount,
+                    isUnrecognizedSubAccountDigits = false
+                )
+            }
+            val otrosAccount = userAccounts.firstOrNull {
+                it.id == com.camilo.wallet.domain.model.DefaultCatalog.ACCT_OTROS_ID
+            }
+            return AccountRoutingDecision(account = otrosAccount, isUnrecognizedSubAccountDigits = false)
         }
 
         // 2. Fallback to institution's Global Account (and check if extractedDigits is newly discovered!)

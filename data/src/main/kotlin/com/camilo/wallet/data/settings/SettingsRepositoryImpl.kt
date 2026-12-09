@@ -31,6 +31,8 @@ class SettingsRepositoryImpl(
     private val keyHasSeeded = booleanPreferencesKey("has_completed_initial_seed")
     private val keyWidgetOrder = stringPreferencesKey("dashboard_widget_order")
     private val keyEvolutionConfig = stringPreferencesKey("evolution_chart_config")
+    private val keyAccountGroupOrder = stringPreferencesKey("account_group_order")
+    private val keyGoogleWalletLinkedAccountId = stringPreferencesKey("google_wallet_linked_account_id")
 
     override fun observeBaseCurrency(): Flow<CurrencyCode> {
         return context.walletDataStore.data.map { prefs ->
@@ -82,6 +84,23 @@ class SettingsRepositoryImpl(
         }
     }
 
+    override fun observeAccountGroupOrder(): Flow<List<String>> {
+        return context.walletDataStore.data.map { prefs ->
+            val raw = prefs[keyAccountGroupOrder]
+            if (raw.isNullOrBlank()) {
+                emptyList()
+            } else {
+                raw.split("|").map { it.trim() }.filter { it.isNotBlank() }.distinct()
+            }
+        }
+    }
+
+    override fun observeGoogleWalletLinkedAccountId(): Flow<String?> {
+        return context.walletDataStore.data.map { prefs ->
+            prefs[keyGoogleWalletLinkedAccountId]?.takeIf { it.isNotBlank() }
+        }
+    }
+
     override suspend fun getBaseCurrency(): CurrencyCode = observeBaseCurrency().first()
 
     override suspend fun setBaseCurrency(currency: CurrencyCode) {
@@ -113,6 +132,26 @@ class SettingsRepositoryImpl(
     override suspend fun setEvolutionChartConfig(config: EvolutionChartConfig) {
         context.walletDataStore.edit { prefs ->
             prefs[keyEvolutionConfig] = json.encodeToString(config)
+        }
+    }
+
+    override suspend fun setAccountGroupOrder(orderedGroupKeys: List<String>) {
+        context.walletDataStore.edit { prefs ->
+            prefs[keyAccountGroupOrder] = orderedGroupKeys.distinct().joinToString("|")
+        }
+    }
+
+    override suspend fun getGoogleWalletLinkedAccountId(): String? {
+        return observeGoogleWalletLinkedAccountId().first()
+    }
+
+    override suspend fun setGoogleWalletLinkedAccountId(accountId: String?) {
+        context.walletDataStore.edit { prefs ->
+            if (accountId.isNullOrBlank()) {
+                prefs.remove(keyGoogleWalletLinkedAccountId)
+            } else {
+                prefs[keyGoogleWalletLinkedAccountId] = accountId
+            }
         }
     }
 

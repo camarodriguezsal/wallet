@@ -1,5 +1,6 @@
 package com.camilo.wallet.presentation.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
@@ -62,6 +63,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -98,7 +100,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
     state: WalletUiState,
@@ -106,6 +108,7 @@ fun DashboardScreen(
     onAction: (WalletAction) -> Unit,
     onNavigateToInbox: () -> Unit,
     onNavigateToAccounts: () -> Unit,
+    onNavigateToAccountGroup: (String) -> Unit,
     onOpenNotificationAccessSettings: () -> Unit
 ) {
     val summary = state.dashboard ?: return
@@ -114,6 +117,10 @@ fun DashboardScreen(
     var isOrganizeMode by remember { mutableStateOf(false) }
     var showEvolutionConfigDialog by remember { mutableStateOf(false) }
     var isWidgetDragging by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = isOrganizeMode) {
+        isOrganizeMode = false
+    }
 
     val visibleWidgets = remember(
         state.dashboardWidgetOrder,
@@ -129,40 +136,41 @@ fun DashboardScreen(
         }
     }
 
-    Column(
+    PullToRefreshBox(
+        isRefreshing = state.isRefreshingFx,
+        onRefresh = {
+            if (!state.offlineFxOnly) {
+                onAction(WalletAction.RefreshExchangeRates)
+            }
+        },
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState(), enabled = !isWidgetDragging)
-            .padding(
-                start = 16.dp,
-                end = 16.dp,
-                top = contentPadding.calculateTopPadding() + 8.dp,
-                bottom = contentPadding.calculateBottomPadding() + 88.dp
-            ),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(top = contentPadding.calculateTopPadding())
     ) {
-        // 1. Header: "Wallet" + Organize Widgets Toggle + Base Currency Selector + FX Refresh
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState(), enabled = !isWidgetDragging)
+                .padding(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 8.dp,
+                    bottom = contentPadding.calculateBottomPadding() + 88.dp
+                ),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text(
-                text = "Wallet",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f)
-            )
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { isOrganizeMode = !isOrganizeMode }) {
-                    Icon(
-                        Icons.Default.DragIndicator,
-                        contentDescription = "Organizar widgets de inicio",
-                        tint = if (isOrganizeMode) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+            // 1. Clean Header: "Wallet" + Base Currency Selector (swipe down to refresh FX!)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Wallet",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
 
                 Box {
                     AssistChip(
@@ -196,22 +204,7 @@ fun DashboardScreen(
                         }
                     }
                 }
-
-                IconButton(
-                    onClick = { onAction(WalletAction.RefreshExchangeRates) },
-                    enabled = !state.isRefreshingFx && !state.offlineFxOnly
-                ) {
-                    Icon(
-                        Icons.Default.Refresh,
-                        contentDescription = "Actualizar tasas de cambio"
-                    )
-                }
             }
-        }
-
-        if (state.isRefreshingFx) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        }
 
         if (isOrganizeMode) {
             Surface(
@@ -521,19 +514,14 @@ fun DashboardScreen(
                                     ) {
                                         rowGroups.forEach { group ->
                                             val brandColor = Color(group.accentColorHex)
-                                            val subCount = group.subAccounts.size
-                                            val displayTitle = if (subCount > 0) {
-                                                "${group.groupTitle} ($subCount sub)"
-                                            } else {
-                                                group.groupTitle
-                                            }
+                                            val displayTitle = group.groupTitle
                                             Surface(
                                                 shape = RoundedCornerShape(14.dp),
                                                 tonalElevation = 2.dp,
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .height(74.dp)
-                                                    .clickable { onNavigateToAccounts() }
+                                                    .clickable { onNavigateToAccountGroup(group.groupKey) }
                                             ) {
                                                 Row(
                                                     modifier = Modifier.fillMaxSize(),
@@ -785,6 +773,21 @@ fun DashboardScreen(
                     }
                 }
             }
+        }
+
+        // Discrete footer action to toggle ↑/↓ organize mode without cluttering the top header
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center
+        ) {
+            TextButton(onClick = { isOrganizeMode = !isOrganizeMode }) {
+                Text(
+                    text = if (isOrganizeMode) "Terminar de organizar Inicio" else "Personalizar orden de Inicio",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
         }
     }
 

@@ -1,5 +1,6 @@
 package com.camilo.wallet.presentation.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,16 +29,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -44,17 +51,24 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,12 +78,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.camilo.wallet.core.money.CurrencyCode
 import com.camilo.wallet.core.money.Money
 import com.camilo.wallet.designsystem.components.ReorderableColumn
+import com.camilo.wallet.designsystem.theme.LocalFinanceColors
 import com.camilo.wallet.domain.model.Account
 import com.camilo.wallet.domain.model.AccountType
 import com.camilo.wallet.domain.model.DefaultCatalog
@@ -92,15 +109,69 @@ private val BANK_COLOR_SWATCHES = listOf(
     0xFF607D8BL  // Gris Pizarra Otros
 )
 
+private data class LinkableAppOption(
+    val packageName: String,
+    val displayName: String,
+    val isLikelyFinancialOrSms: Boolean
+)
+
+@Composable
+private fun rememberLinkableAppOptions(state: WalletUiState): List<LinkableAppOption> {
+    return remember(state.installedApps, state.monitoredApps) {
+        val monitoredByPkg = state.monitoredApps.associateBy { it.packageName }
+        val installedByPkg = state.installedApps.associateBy { it.packageName }
+        val presetNameByPkg = DefaultCatalog.bankPresetsCatalog
+            .flatMap { inst -> inst.linkedPackageNames.map { it to inst.name } }
+            .toMap()
+
+        val allPkgs = (
+            state.installedApps.map { it.packageName } +
+                state.monitoredApps.map { it.packageName }
+            ).distinct()
+
+        allPkgs.map { pkg ->
+            val inst = installedByPkg[pkg]
+            val mon = monitoredByPkg[pkg]
+            LinkableAppOption(
+                packageName = pkg,
+                displayName = inst?.displayName ?: mon?.displayName ?: presetNameByPkg[pkg] ?: pkg,
+                isLikelyFinancialOrSms = (inst?.isLikelyFinancialOrSms == true) ||
+                    (mon?.isLikelyFinancialOrSms == true) ||
+                    presetNameByPkg.containsKey(pkg)
+            )
+        }.sortedBy { it.displayName.lowercase() }
+    }
+}
+
+private fun resolveLinkedAppsLabel(
+    packageNames: List<String>,
+    appOptions: List<LinkableAppOption>
+): String {
+    if (packageNames.isEmpty()) return "Sin app vinculada"
+    val byPkg = appOptions.associateBy { it.packageName.lowercase() }
+    val presetNameByPkg = DefaultCatalog.bankPresetsCatalog
+        .flatMap { inst -> inst.linkedPackageNames.map { it.lowercase() to inst.name } }
+        .toMap()
+    val names = packageNames.map { pkg ->
+        byPkg[pkg.lowercase()]?.displayName
+            ?: presetNameByPkg[pkg.lowercase()]
+            ?: pkg.substringAfterLast('.')
+    }.distinct()
+    return names.joinToString(", ")
+}
+
 @Composable
 fun AccountsScreen(
     state: WalletUiState,
     contentPadding: PaddingValues,
+    focusedGroupKey: String? = null,
+    onSelectFocusedGroup: (String?) -> Unit = {},
     onAction: (WalletAction) -> Unit
 ) {
     val summary = state.dashboard ?: return
 
     var showNewBankDialog by remember { mutableStateOf(false) }
+    var editInstitutionTarget by remember { mutableStateOf<FinancialInstitution?>(null) }
     var addSubAccountTarget by remember { mutableStateOf<Pair<String?, String?>?>(null) }
     var editAccountTarget by remember { mutableStateOf<Account?>(null) }
     var deleteInstitutionTarget by remember { mutableStateOf<FinancialInstitution?>(null) }
@@ -111,210 +182,410 @@ fun AccountsScreen(
     var isReorderingDragActive by remember { mutableStateOf(false) }
 
     val accountsById = remember(state.accounts) { state.accounts.associateBy { it.id } }
+    val categoriesById = remember(state.categories) { state.categories.associateBy { it.id } }
+    val linkableApps = rememberLinkableAppOptions(state)
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        userScrollEnabled = !isReorderingDragActive,
-        contentPadding = PaddingValues(
-            start = 16.dp,
-            end = 16.dp,
-            top = contentPadding.calculateTopPadding() + 8.dp,
-            bottom = contentPadding.calculateBottomPadding() + 88.dp
-        ),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        item(key = "accounts_header") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Bancos, Cuentas y Tarjetas",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Mantén presionado un banco para subirlo o bajarlo de posición. Edita saldos o elimina los que no uses.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilledTonalButton(onClick = { showNewBankDialog = true }) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Banco")
-                    }
-                    OutlinedButton(onClick = {
-                        createAutoContribForAccountId = null
-                        showCreateAutoContribDialog = true
-                    }) {
-                        Icon(Icons.Default.Autorenew, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Aporte")
-                    }
-                }
+    val focusedGroup = remember(focusedGroupKey, summary.institutionGroups) {
+        focusedGroupKey?.let { key ->
+            summary.institutionGroups.firstOrNull { it.groupKey == key }
+        }
+    }
+
+    if (focusedGroup != null) {
+        val groupAccountIds = remember(focusedGroup) {
+            buildSet {
+                focusedGroup.globalAccount?.account?.id?.let { add(it) }
+                focusedGroup.subAccounts.forEach { add(it.account.id) }
             }
         }
-
-        // 0. Automatic Contributions & Savings Rules Section
-        if (state.autoContributionRules.isNotEmpty()) {
-            item(key = "auto_contrib_title") {
-                Text(
-                    text = "Aportes Automáticos Activos (${state.autoContributionRules.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            items(
-                items = state.autoContributionRules,
-                key = { "auto_${it.id}" }
-            ) { rule ->
-                AutoContributionRuleCard(
-                    rule = rule,
-                    accountsById = accountsById,
-                    onAction = onAction
-                )
-            }
+        val groupTransactions = remember(state.allTransactions, groupAccountIds) {
+            state.allTransactions
+                .filter { it.accountId in groupAccountIds || it.destinationAccountId in groupAccountIds }
+                .sortedByDescending { it.timestampEpochMillis }
+        }
+        val groupSuggestions = remember(summary.pendingSubAccountSuggestions, focusedGroup) {
+            val instId = focusedGroup.institution?.id ?: return@remember emptyList()
+            summary.pendingSubAccountSuggestions.filter { it.institutionId == instId }
         }
 
-        // 1. Newly Discovered Sub-Accounts / Cards from Notifications
-        if (summary.pendingSubAccountSuggestions.isNotEmpty()) {
-            item(key = "suggestions_title") {
-                Text(
-                    text = "Subcuentas / Tarjetas Detectadas en Mensajes",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-            items(
-                items = summary.pendingSubAccountSuggestions,
-                key = { it.id }
-            ) { suggestion ->
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.tertiaryContainer
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            userScrollEnabled = !isReorderingDragActive,
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = contentPadding.calculateTopPadding() + 4.dp,
+                bottom = contentPadding.calculateBottomPadding() + 88.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item(key = "focused_bank_header") {
+                val inst = focusedGroup.institution
+                val brandColor = Color(focusedGroup.accentColorHex)
+                val linkedAppText = inst?.let { resolveLinkedAppsLabel(it.linkedPackageNames, linkableApps) }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        IconButton(onClick = { onSelectFocusedGroup(null) }) {
                             Icon(
-                                Icons.Default.AutoAwesome,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onTertiaryContainer
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Volver"
                             )
-                            Spacer(Modifier.width(8.dp))
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(brandColor.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Default.AccountBalance,
+                                contentDescription = null,
+                                tint = brandColor,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "${suggestion.institutionName} • Terminada en *${suggestion.extractedDigits}",
+                                text = focusedGroup.groupTitle,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                modifier = Modifier.basicMarquee(
+                                    iterations = Int.MAX_VALUE,
+                                    initialDelayMillis = 1200
+                                )
+                            )
+                            if (linkedAppText != null) {
+                                Text(
+                                    text = "Notif: $linkedAppText",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    modifier = Modifier.basicMarquee(
+                                        iterations = Int.MAX_VALUE,
+                                        initialDelayMillis = 1500
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    if (inst != null) {
+                        Spacer(Modifier.width(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.clickable {
+                                    onAction(WalletAction.ToggleInstitutionRoutingMode(inst))
+                                }
+                            ) {
+                                Text(
+                                    text = if (inst.routingMode == InstitutionRoutingMode.GLOBAL_ONLY)
+                                        "Global"
+                                    else
+                                        "Subcuentas",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { editInstitutionTarget = inst },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Edit,
+                                    contentDescription = "Editar banco y app vinculada",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { deleteInstitutionTarget = inst },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.DeleteOutline,
+                                    contentDescription = "Eliminar banco",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (groupSuggestions.isNotEmpty()) {
+                items(
+                    items = groupSuggestions,
+                    key = { "focused_sug_${it.id}" }
+                ) { suggestion ->
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                text = "Nueva tarjeta/subcuenta detectada *${suggestion.extractedDigits}",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer
                             )
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "Detectada como ${suggestion.inferredType.displayNameEs} (${suggestion.inferredCurrency.name}). Ejemplo: \"${suggestion.sampleNotificationText}\"",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { acceptSuggestionTarget = suggestion }) {
-                                Text("Crear y Nombrar")
-                            }
-                            OutlinedButton(
-                                onClick = { onAction(WalletAction.KeepSuggestionInGlobal(suggestion.id)) }
-                            ) {
-                                Text("Mantener Global")
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "${suggestion.inferredType.displayNameEs} (${suggestion.inferredCurrency.name})",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = { acceptSuggestionTarget = suggestion }) {
+                                    Text("Crear y Nombrar")
+                                }
+                                OutlinedButton(
+                                    onClick = { onAction(WalletAction.KeepSuggestionInGlobal(suggestion.id)) }
+                                ) {
+                                    Text("Mantener Global")
+                                }
                             }
                         }
                     }
                 }
             }
-        }
 
-        // 2. Reorderable Bank Groups (Long-press & drag up/down to customize order!)
-        val bankGroups = summary.institutionGroups.filter { it.institution != null }
-        val standaloneGroups = summary.institutionGroups.filter { it.institution == null }
+            item(key = "focused_group_card") {
+                InstitutionGroupCard(
+                    group = focusedGroup,
+                    baseCurrency = state.baseCurrency,
+                    linkedAppLabel = focusedGroup.institution?.let {
+                        resolveLinkedAppsLabel(it.linkedPackageNames, linkableApps)
+                    },
+                    isDragging = false,
+                    showDragHandle = false,
+                    showCardHeader = false,
+                    onOpenDetail = null,
+                    onEditInstitution = { inst -> editInstitutionTarget = inst },
+                    onSubDraggingChange = { isReorderingDragActive = it },
+                    onToggleRoutingMode = { inst -> onAction(WalletAction.ToggleInstitutionRoutingMode(inst)) },
+                    onDeleteInstitution = { inst -> deleteInstitutionTarget = inst },
+                    onEditAccount = { acct -> editAccountTarget = acct },
+                    onDeleteAccount = { acct -> deleteAccountTarget = acct },
+                    onAddAutoContribution = { acctId ->
+                        createAutoContribForAccountId = acctId
+                        showCreateAutoContribDialog = true
+                    },
+                    onAddSubAccount = { instId, parentId ->
+                        addSubAccountTarget = instId to parentId
+                    },
+                    onReorderSubAccounts = { orderedSubIds ->
+                        onAction(WalletAction.ReorderAccounts(orderedSubIds))
+                    }
+                )
+            }
 
-        if (bankGroups.isNotEmpty()) {
-            item(key = "reorderable_banks_section") {
-                ReorderableColumn(
-                    items = bankGroups,
-                    key = { it.institution!!.id },
-                    spacing = 14.dp,
-                    onDraggingStateChange = { isReorderingDragActive = it },
-                    onReorder = { reordered ->
-                        onAction(
-                            WalletAction.ReorderInstitutions(
-                                reordered.mapNotNull { it.institution?.id }
-                            )
+            item(key = "focused_tx_title") {
+                Text(
+                    text = "Movimientos de ${focusedGroup.groupTitle} (${groupTransactions.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            if (groupTransactions.isEmpty()) {
+                item(key = "focused_tx_empty") {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "Aún no hay movimientos registrados en ${focusedGroup.groupTitle}.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp)
                         )
                     }
-                ) { group, isDragging, _, _ ->
-                    InstitutionGroupCard(
-                        group = group,
-                        baseCurrency = state.baseCurrency,
-                        isDragging = isDragging,
-                        showDragHandle = bankGroups.size > 1,
-                        onSubDraggingChange = { isReorderingDragActive = it },
-                        onToggleRoutingMode = { inst -> onAction(WalletAction.ToggleInstitutionRoutingMode(inst)) },
-                        onDeleteInstitution = { inst -> deleteInstitutionTarget = inst },
-                        onEditAccount = { acct -> editAccountTarget = acct },
-                        onDeleteAccount = { acct -> deleteAccountTarget = acct },
-                        onAddAutoContribution = { acctId ->
-                            createAutoContribForAccountId = acctId
-                            showCreateAutoContribDialog = true
-                        },
-                        onAddSubAccount = { instId, parentId ->
-                            addSubAccountTarget = instId to parentId
-                        },
-                        onReorderSubAccounts = { orderedSubIds ->
-                            onAction(WalletAction.ReorderAccounts(orderedSubIds))
-                        }
+                }
+            } else {
+                items(
+                    items = groupTransactions,
+                    key = { "focused_tx_${it.id}" }
+                ) { tx ->
+                    TransactionRowCard(
+                        tx = tx,
+                        accountName = accountsById[tx.accountId]?.name ?: focusedGroup.groupTitle,
+                        destinationAccountName = tx.destinationAccountId?.let { accountsById[it]?.name },
+                        categoryName = tx.categoryId?.let { categoriesById[it]?.name },
+                        onDelete = { onAction(WalletAction.DeleteTransaction(tx.id)) }
                     )
                 }
             }
         }
-
-        // 3. Standalone Groups (Efectivo & Otros)
-        items(
-            items = standaloneGroups,
-            key = { "standalone_${it.groupTitle}" }
-        ) { group ->
-            InstitutionGroupCard(
-                group = group,
-                baseCurrency = state.baseCurrency,
-                isDragging = false,
-                showDragHandle = false,
-                onSubDraggingChange = { isReorderingDragActive = it },
-                onToggleRoutingMode = {},
-                onDeleteInstitution = {},
-                onEditAccount = { acct -> editAccountTarget = acct },
-                onDeleteAccount = { acct -> deleteAccountTarget = acct },
-                onAddAutoContribution = { acctId ->
-                    createAutoContribForAccountId = acctId
-                    showCreateAutoContribDialog = true
-                },
-                onAddSubAccount = { instId, parentId ->
-                    addSubAccountTarget = instId to parentId
-                },
-                onReorderSubAccounts = { orderedSubIds ->
-                    onAction(WalletAction.ReorderAccounts(orderedSubIds))
+    } else {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            userScrollEnabled = !isReorderingDragActive,
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = contentPadding.calculateTopPadding() + 8.dp,
+                bottom = contentPadding.calculateBottomPadding() + 88.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item(key = "accounts_header") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Bancos, Cuentas y Tarjetas",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilledTonalButton(onClick = { showNewBankDialog = true }) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Banco")
+                        }
+                        OutlinedButton(onClick = {
+                            createAutoContribForAccountId = null
+                            showCreateAutoContribDialog = true
+                        }) {
+                            Icon(Icons.Default.Autorenew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Aporte")
+                        }
+                    }
                 }
-            )
+            }
+
+            // 0. Automatic Contributions & Savings Rules Section
+            if (state.autoContributionRules.isNotEmpty()) {
+                item(key = "auto_contrib_title") {
+                    Text(
+                        text = "Aportes Automáticos Activos (${state.autoContributionRules.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                items(
+                    items = state.autoContributionRules,
+                    key = { "auto_${it.id}" }
+                ) { rule ->
+                    AutoContributionRuleCard(
+                        rule = rule,
+                        accountsById = accountsById,
+                        onAction = onAction
+                    )
+                }
+            }
+
+            // 1. Newly Discovered Sub-Accounts / Cards from Notifications
+            if (summary.pendingSubAccountSuggestions.isNotEmpty()) {
+                item(key = "suggestions_title") {
+                    Text(
+                        text = "Subcuentas / Tarjetas Detectadas en Mensajes",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                items(
+                    items = summary.pendingSubAccountSuggestions,
+                    key = { it.id }
+                ) { suggestion ->
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    Icons.Default.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "${suggestion.institutionName} • Terminada en *${suggestion.extractedDigits}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Detectada como ${suggestion.inferredType.displayNameEs} (${suggestion.inferredCurrency.name}). Ejemplo: \"${suggestion.sampleNotificationText}\"",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = { acceptSuggestionTarget = suggestion }) {
+                                    Text("Crear y Nombrar")
+                                }
+                                OutlinedButton(
+                                    onClick = { onAction(WalletAction.KeepSuggestionInGlobal(suggestion.id)) }
+                                ) {
+                                    Text("Mantener Global")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Unified Compact Reorderable Account Groups (Banks + Efectivo + Otros!)
+            if (summary.institutionGroups.isNotEmpty()) {
+                item(key = "reorderable_all_account_groups") {
+                    ReorderableColumn(
+                        items = summary.institutionGroups,
+                        key = { it.groupKey },
+                        spacing = 10.dp,
+                        onDraggingStateChange = { isReorderingDragActive = it },
+                        onReorder = { reordered ->
+                            onAction(
+                                WalletAction.ReorderAccountGroups(
+                                    reordered.map { it.groupKey }
+                                )
+                            )
+                        }
+                    ) { group, isDragging, _, _ ->
+                        CompactAccountGroupCard(
+                            group = group,
+                            isDragging = isDragging,
+                            showDragHandle = summary.institutionGroups.size > 1,
+                            onClick = { onSelectFocusedGroup(group.groupKey) }
+                        )
+                    }
+                }
+            }
         }
     }
 
-    // Dialog 1: Create New Bank / Institution (with Quick Presets Catalog & Brand Colors)
+    // Dialog 1: Create New Bank / Institution (Dropdown for Known Banks + Linked Notification App!)
     if (showNewBankDialog) {
         CreateBankDialog(
             existingInstitutions = state.institutions,
+            linkableApps = linkableApps,
             defaultCurrency = state.baseCurrency,
             onDismiss = { showNewBankDialog = false },
             onConfirm = { name, country, currency, mode, initMinor, colorHex, keyOverride, pkgs, senders ->
@@ -332,6 +603,27 @@ fun AccountsScreen(
                     )
                 )
                 showNewBankDialog = false
+            }
+        )
+    }
+
+    // Dialog 1b: Edit Existing Bank & Linked Notification App
+    editInstitutionTarget?.let { inst ->
+        EditInstitutionDialog(
+            institution = inst,
+            linkableApps = linkableApps,
+            onDismiss = { editInstitutionTarget = null },
+            onConfirm = { newName, newColor, linkedPkgs, smsSenders ->
+                onAction(
+                    WalletAction.UpdateInstitution(
+                        institution = inst,
+                        newName = newName,
+                        newColorHex = newColor,
+                        linkedPackageNames = linkedPkgs,
+                        smsSenders = smsSenders
+                    )
+                )
+                editInstitutionTarget = null
             }
         )
     }
@@ -482,11 +774,129 @@ fun AccountsScreen(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
+private fun CompactAccountGroupCard(
+    group: com.camilo.wallet.domain.usecase.InstitutionBalanceGroup,
+    isDragging: Boolean,
+    showDragHandle: Boolean,
+    onClick: () -> Unit
+) {
+    val brandColor = Color(group.accentColorHex)
+    val financeColors = LocalFinanceColors.current
+    val isDebt = group.totalInBaseCurrency.isNegative
+
+    ElevatedCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (isDragging) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp))
+                else Modifier
+            )
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        colors = if (isDragging) {
+            CardDefaults.elevatedCardColors(
+                containerColor = MaterialTheme.colorScheme.secondaryContainer
+            )
+        } else {
+            CardDefaults.elevatedCardColors()
+        }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                if (showDragHandle) {
+                    Icon(
+                        Icons.Default.DragIndicator,
+                        contentDescription = "Mantén presionado para mover",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                }
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(brandColor.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.AccountBalance,
+                        contentDescription = null,
+                        tint = brandColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = group.groupTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .weight(1f)
+                        .basicMarquee(
+                            iterations = Int.MAX_VALUE,
+                            initialDelayMillis = 1200
+                        )
+                )
+            }
+
+            Spacer(Modifier.width(8.dp))
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(horizontalAlignment = Alignment.End) {
+                    if (isDebt) {
+                        Text(
+                            text = "Deuda",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = financeColors.expense,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    Text(
+                        text = group.totalInBaseCurrency.format(includeCurrencyCode = true),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = when {
+                            isDebt -> financeColors.expense
+                            group.totalInBaseCurrency.amountMinor > 0L -> financeColors.income
+                            else -> MaterialTheme.colorScheme.onSurface
+                        },
+                        maxLines = 1
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = "Abrir cuenta",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 private fun InstitutionGroupCard(
     group: com.camilo.wallet.domain.usecase.InstitutionBalanceGroup,
     baseCurrency: CurrencyCode,
+    linkedAppLabel: String?,
     isDragging: Boolean,
     showDragHandle: Boolean,
+    showCardHeader: Boolean = true,
+    onOpenDetail: (() -> Unit)?,
+    onEditInstitution: (FinancialInstitution) -> Unit,
     onSubDraggingChange: (Boolean) -> Unit,
     onToggleRoutingMode: (FinancialInstitution) -> Unit,
     onDeleteInstitution: (FinancialInstitution) -> Unit,
@@ -516,91 +926,122 @@ private fun InstitutionGroupCard(
         }
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            // Top Row: [DragHandle] [BankIcon] [Marquee Bank Name]  |  [Compact Mode Pill] [Delete]
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+            if (showCardHeader) {
+                // Top Row: [DragHandle] [BankIcon] [Marquee Bank Name]  |  [Compact Mode Pill] [Edit] [Delete]
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    if (showDragHandle) {
-                        Icon(
-                            Icons.Default.DragIndicator,
-                            contentDescription = "Mantén presionado para mover",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(brandColor.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            Icons.Default.AccountBalance,
-                            contentDescription = null,
-                            tint = brandColor,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = group.groupTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .weight(1f)
-                            .basicMarquee(
-                                iterations = Int.MAX_VALUE,
-                                initialDelayMillis = 1200
+                            .then(
+                                if (onOpenDetail != null) Modifier.clickable(onClick = onOpenDetail)
+                                else Modifier
                             )
-                    )
-                }
-
-                if (inst != null) {
-                    Spacer(Modifier.width(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.clickable { onToggleRoutingMode(inst) }
-                        ) {
-                            Text(
-                                text = if (inst.routingMode == InstitutionRoutingMode.GLOBAL_ONLY)
-                                    "Global"
-                                else
-                                    "Subcuentas",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        if (showDragHandle) {
+                            Icon(
+                                Icons.Default.DragIndicator,
+                                contentDescription = "Mantén presionado para mover",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
                             )
+                            Spacer(Modifier.width(4.dp))
                         }
-                        IconButton(
-                            onClick = { onDeleteInstitution(inst) },
-                            modifier = Modifier.size(30.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(brandColor.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                Icons.Default.DeleteOutline,
-                                contentDescription = "Eliminar banco",
-                                tint = MaterialTheme.colorScheme.error,
+                                Icons.Default.AccountBalance,
+                                contentDescription = null,
+                                tint = brandColor,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = group.groupTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                modifier = Modifier.basicMarquee(
+                                    iterations = Int.MAX_VALUE,
+                                    initialDelayMillis = 1200
+                                )
+                            )
+                            if (linkedAppLabel != null) {
+                                Text(
+                                    text = "Notif: $linkedAppLabel",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    modifier = Modifier.basicMarquee(
+                                        iterations = Int.MAX_VALUE,
+                                        initialDelayMillis = 1500
+                                    )
+                                )
+                            }
+                        }
+                    }
+
+                    if (inst != null) {
+                        Spacer(Modifier.width(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.clickable { onToggleRoutingMode(inst) }
+                            ) {
+                                Text(
+                                    text = if (inst.routingMode == InstitutionRoutingMode.GLOBAL_ONLY)
+                                        "Global"
+                                    else
+                                        "Subcuentas",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { onEditInstitution(inst) },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Edit,
+                                    contentDescription = "Editar banco y app vinculada",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { onDeleteInstitution(inst) },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.DeleteOutline,
+                                    contentDescription = "Eliminar banco",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
                 }
+
+                Spacer(Modifier.height(10.dp))
             }
 
-            // Separated Total Block below title so currency & amount never wrap or split mid-number!
-            Spacer(Modifier.height(10.dp))
+            // Separated Total Block so currency & amount never wrap or split mid-number!
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -819,9 +1260,8 @@ private fun EditAccountDialog(
     var name by remember(account.id) { mutableStateOf(account.name) }
     var type by remember(account.id) { mutableStateOf(account.type) }
     var typeExpanded by remember { mutableStateOf(false) }
-    var initialBalanceText by remember(account.id) {
-        val major = Money(account.initialBalanceMinor, account.currency).toMajorDouble()
-        mutableStateOf(if (major == 0.0) "0" else "%.2f".format(major).removeSuffix(".00").removeSuffix(",00"))
+    var initialBalanceRaw by remember(account.id) {
+        mutableStateOf(CurrencyInputFormatter.initialRawAmountFromMinor(account.initialBalanceMinor, account.currency))
     }
     var colorHex by remember(account.id) { mutableStateOf(account.colorHex) }
 
@@ -840,12 +1280,13 @@ private fun EditAccountDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
-                    value = initialBalanceText,
-                    onValueChange = { initialBalanceText = it },
-                    label = { Text("Saldo base / disponible (${account.currency.name})") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
+                FormattedCurrencyTextField(
+                    rawValue = initialBalanceRaw,
+                    onRawValueChange = { initialBalanceRaw = it },
+                    currency = account.currency,
+                    label = "Saldo base / disponible (${account.currency.name})",
+                    overwriteInitialOnFirstType = true,
+                    allowNegative = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Column {
@@ -867,8 +1308,7 @@ private fun EditAccountDialog(
         },
         confirmButton = {
             Button(onClick = {
-                val major = initialBalanceText.replace(",", ".").toDoubleOrNull() ?: 0.0
-                val minor = Money.fromMajor(major, account.currency).amountMinor
+                val minor = CurrencyInputFormatter.parseRawToMinor(initialBalanceRaw, account.currency)
                 onConfirm(name, type, minor, colorHex)
             }) { Text("Guardar") }
         },
@@ -878,14 +1318,106 @@ private fun EditAccountDialog(
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LinkedAppDropdownSelector(
+    selectedPackages: List<String>,
+    linkableApps: List<LinkableAppOption>,
+    onPackagesChanged: (List<String>) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    var onlyFinancial by remember { mutableStateOf(true) }
+
+    val filteredApps = remember(linkableApps, onlyFinancial) {
+        if (onlyFinancial) {
+            linkableApps.filter { it.isLikelyFinancialOrSms }.ifEmpty { linkableApps }
+        } else {
+            linkableApps
+        }
+    }
+
+    val currentLabel = remember(selectedPackages, linkableApps) {
+        if (selectedPackages.isEmpty()) {
+            "Ninguna (solo SMS / manual)"
+        } else {
+            resolveLinkedAppsLabel(selectedPackages, linkableApps)
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "App de notificaciones vinculada",
+                style = MaterialTheme.typography.labelMedium
+            )
+            FilterChip(
+                selected = onlyFinancial,
+                onClick = { onlyFinancial = !onlyFinancial },
+                label = { Text(if (onlyFinancial) "Financieras" else "Todas") }
+            )
+        }
+        ExposedDropdownMenuBox(
+            expanded = expanded,
+            onExpandedChange = { expanded = !expanded },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            OutlinedTextField(
+                value = currentLabel,
+                onValueChange = {},
+                readOnly = true,
+                singleLine = true,
+                label = { Text("Aplicación a la que hace referencia") },
+                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+                modifier = Modifier
+                    .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                    .fillMaxWidth()
+            )
+            ExposedDropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false }
+            ) {
+                DropdownMenuItem(
+                    text = { Text("Ninguna (solo SMS / manual)") },
+                    onClick = {
+                        onPackagesChanged(emptyList())
+                        expanded = false
+                    }
+                )
+                filteredApps.forEach { app ->
+                    DropdownMenuItem(
+                        leadingIcon = {
+                            AppIconAvatar(
+                                packageName = app.packageName,
+                                displayName = app.displayName,
+                                size = 26.dp
+                            )
+                        },
+                        text = { Text(app.displayName) },
+                        onClick = {
+                            onPackagesChanged(listOf(app.packageName))
+                            expanded = false
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CreateBankDialog(
     existingInstitutions: List<FinancialInstitution>,
+    linkableApps: List<LinkableAppOption>,
     defaultCurrency: CurrencyCode,
     onDismiss: () -> Unit,
     onConfirm: (String, String, CurrencyCode, InstitutionRoutingMode, Long, Long, String?, List<String>, List<String>) -> Unit
 ) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val existingKeys = remember(existingInstitutions) {
         existingInstitutions.map { it.institutionKey.lowercase() }.toSet()
     }
@@ -893,44 +1425,94 @@ private fun CreateBankDialog(
         DefaultCatalog.bankPresetsCatalog.filter { it.institutionKey.lowercase() !in existingKeys }
     }
 
+    var presetDropdownExpanded by remember { mutableStateOf(false) }
+    var selectedPresetLabel by remember { mutableStateOf("Personalizado (escribir nombre)") }
+
     var name by remember { mutableStateOf("") }
     var countryCode by remember { mutableStateOf("CO") }
     var currency by remember { mutableStateOf(defaultCurrency) }
     var currencyExpanded by remember { mutableStateOf(false) }
     var suggestSubAccounts by remember { mutableStateOf(true) }
-    var initialBalanceText by remember { mutableStateOf("0") }
+    var initialBalanceRaw by remember { mutableStateOf("") }
     var colorHex by remember { mutableStateOf(BANK_COLOR_SWATCHES.first()) }
     var presetKey by remember { mutableStateOf<String?>(null) }
-    var presetPackages by remember { mutableStateOf<List<String>>(emptyList()) }
-    var presetSenders by remember { mutableStateOf<List<String>>(emptyList()) }
+    var selectedPackages by remember { mutableStateOf<List<String>>(emptyList()) }
+    var smsSendersText by remember { mutableStateOf("") }
+    var showAdvanced by remember { mutableStateOf(false) }
 
-    AlertDialog(
+    val accentColor = Color(colorHex)
+
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text("Agregar Banco o Entidad") },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (availablePresets.isNotEmpty()) {
-                    Text(
-                        text = "Bancos conocidos (toca para prellenar):",
-                        style = MaterialTheme.typography.labelMedium
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Column {
+                Text(
+                    text = "Nuevo Banco o Entidad",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Elige un banco conocido o crea el tuyo y enlázalo a su app de notificaciones.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            // 1. Known Bank Preset Dropdown
+            if (availablePresets.isNotEmpty()) {
+                ExposedDropdownMenuBox(
+                    expanded = presetDropdownExpanded,
+                    onExpandedChange = { presetDropdownExpanded = !presetDropdownExpanded },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = selectedPresetLabel,
+                        onValueChange = {},
+                        readOnly = true,
+                        singleLine = true,
+                        label = { Text("Banco conocido (autocompletar)") },
+                        leadingIcon = {
+                            Box(
+                                modifier = Modifier
+                                    .size(11.dp)
+                                    .clip(CircleShape)
+                                    .background(accentColor)
+                            )
+                        },
+                        trailingIcon = {
+                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = presetDropdownExpanded)
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                            .fillMaxWidth()
                     )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ExposedDropdownMenu(
+                        expanded = presetDropdownExpanded,
+                        onDismissRequest = { presetDropdownExpanded = false }
                     ) {
+                        DropdownMenuItem(
+                            text = { Text("Personalizado (escribir nombre)") },
+                            onClick = {
+                                selectedPresetLabel = "Personalizado (escribir nombre)"
+                                presetKey = null
+                                presetDropdownExpanded = false
+                            }
+                        )
                         availablePresets.forEach { preset ->
-                            AssistChip(
-                                onClick = {
-                                    name = preset.name
-                                    countryCode = preset.countryCode
-                                    colorHex = preset.colorHex
-                                    presetKey = preset.institutionKey
-                                    presetPackages = preset.linkedPackageNames
-                                    presetSenders = preset.smsSenders
-                                },
+                            DropdownMenuItem(
+                                text = { Text(preset.name) },
                                 leadingIcon = {
                                     Box(
                                         modifier = Modifier
@@ -939,87 +1521,309 @@ private fun CreateBankDialog(
                                             .background(Color(preset.colorHex))
                                     )
                                 },
-                                label = { Text(preset.name) }
+                                onClick = {
+                                    selectedPresetLabel = preset.name
+                                    name = preset.name
+                                    countryCode = preset.countryCode
+                                    colorHex = preset.colorHex
+                                    presetKey = preset.institutionKey
+                                    selectedPackages = preset.linkedPackageNames
+                                    smsSendersText = preset.smsSenders.joinToString(", ")
+                                    presetDropdownExpanded = false
+                                }
                             )
                         }
                     }
                 }
+            }
 
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = {
-                        name = it
-                        presetKey = null
-                    },
-                    label = { Text("Nombre del banco") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // 2. Hero Initial Balance & Currency Card (matching Add Expense UX!)
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = accentColor.copy(alpha = 0.09f)
+                ),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Saldo disponible inicial",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Box {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(10.dp),
+                                shadowElevation = 1.dp,
+                                modifier = Modifier.clickable { currencyExpanded = true }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${currency.symbol} ${currency.name}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Icon(
+                                        Icons.Default.ArrowDropDown,
+                                        contentDescription = "Cambiar moneda",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = currencyExpanded,
+                                onDismissRequest = { currencyExpanded = false }
+                            ) {
+                                CurrencyCode.entries.forEach { c ->
+                                    DropdownMenuItem(
+                                        text = { Text("${c.name} — ${c.displayNameEs} (${c.symbol})") },
+                                        onClick = { currency = c; currencyExpanded = false }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    FormattedCurrencyTextField(
+                        rawValue = initialBalanceRaw,
+                        onRawValueChange = { initialBalanceRaw = it },
+                        currency = currency,
+                        overwriteInitialOnFirstType = true,
+                        allowNegative = true,
+                        textStyle = TextStyle(
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        prefixTextStyle = TextStyle(
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = accentColor
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            // 3. Name & Color
+            OutlinedTextField(
+                value = name,
+                onValueChange = {
+                    name = it
+                    presetKey = null
+                },
+                label = { Text("Nombre del banco o cuenta") },
+                shape = RoundedCornerShape(14.dp),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Color representativo", style = MaterialTheme.typography.labelMedium)
+                ColorSwatchPicker(selectedColorHex = colorHex, onSelect = { colorHex = it })
+            }
+
+            // 4. Linked Notification App Selector
+            LinkedAppDropdownSelector(
+                selectedPackages = selectedPackages,
+                linkableApps = linkableApps,
+                onPackagesChanged = { selectedPackages = it }
+            )
+
+            // 5. Collapsible Advanced Options (Country, SMS Keywords, Sub-account detection)
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showAdvanced = !showAdvanced }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Opciones avanzadas (SMS, país y subcuentas)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Icon(
+                        if (showAdvanced) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = showAdvanced) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = smsSendersText,
+                        onValueChange = { smsSendersText = it },
+                        label = { Text("Palabras clave en SMS (opcional, ej. banco, 85888)") },
+                        shape = RoundedCornerShape(12.dp),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     OutlinedTextField(
                         value = countryCode,
                         onValueChange = { countryCode = it.take(3).uppercase() },
                         label = { Text("País (CO, US, ES)") },
+                        shape = RoundedCornerShape(12.dp),
                         singleLine = true,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.fillMaxWidth()
                     )
-                    Column(modifier = Modifier.weight(1f)) {
-                        OutlinedButton(
-                            onClick = { currencyExpanded = true },
-                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-                        ) {
-                            Text("Moneda: ${currency.name}")
-                        }
-                        DropdownMenu(expanded = currencyExpanded, onDismissRequest = { currencyExpanded = false }) {
-                            CurrencyCode.entries.forEach { c ->
-                                DropdownMenuItem(
-                                    text = { Text("${c.name} (${c.symbol})") },
-                                    onClick = { currency = c; currencyExpanded = false }
-                                )
-                            }
-                        }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Switch(checked = suggestSubAccounts, onCheckedChange = { suggestSubAccounts = it })
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Sugerir subcuentas al detectar números (*1234)",
+                            style = MaterialTheme.typography.bodySmall
+                        )
                     }
-                }
-                OutlinedTextField(
-                    value = initialBalanceText,
-                    onValueChange = { initialBalanceText = it },
-                    label = { Text("Saldo disponible inicial (${currency.name})") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text("Color del banco", style = MaterialTheme.typography.labelMedium)
-                ColorSwatchPicker(selectedColorHex = colorHex, onSelect = { colorHex = it })
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Switch(checked = suggestSubAccounts, onCheckedChange = { suggestSubAccounts = it })
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Sugerir subcuentas al detectar números (*1234)",
-                        style = MaterialTheme.typography.bodySmall
-                    )
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                enabled = name.isNotBlank(),
-                onClick = {
-                    val major = initialBalanceText.replace(",", ".").toDoubleOrNull() ?: 0.0
-                    val minor = Money.fromMajor(major, currency).amountMinor
-                    val mode = if (suggestSubAccounts) {
-                        InstitutionRoutingMode.SUBACCOUNTS_WITH_SUGGESTIONS
-                    } else {
-                        InstitutionRoutingMode.GLOBAL_ONLY
-                    }
-                    onConfirm(name, countryCode, currency, mode, minor, colorHex, presetKey, presetPackages, presetSenders)
+
+            // 6. Action Buttons
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(0.8f)
+                ) {
+                    Text("Cancelar")
                 }
-            ) { Text("Crear Banco") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancelar") }
+                Button(
+                    enabled = name.isNotBlank(),
+                    shape = RoundedCornerShape(14.dp),
+                    onClick = {
+                        val minor = CurrencyInputFormatter.parseRawToMinor(initialBalanceRaw, currency)
+                        val mode = if (suggestSubAccounts) {
+                            InstitutionRoutingMode.SUBACCOUNTS_WITH_SUGGESTIONS
+                        } else {
+                            InstitutionRoutingMode.GLOBAL_ONLY
+                        }
+                        val parsedSenders = smsSendersText
+                            .split(",")
+                            .map { it.trim() }
+                            .filter { it.isNotBlank() }
+                            .ifEmpty { listOf(name.trim().lowercase()) }
+                        onConfirm(name, countryCode, currency, mode, minor, colorHex, presetKey, selectedPackages, parsedSenders)
+                    },
+                    modifier = Modifier.weight(1.6f)
+                ) {
+                    Text("Crear Banco", fontWeight = FontWeight.Bold)
+                }
+            }
         }
-    )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EditInstitutionDialog(
+    institution: FinancialInstitution,
+    linkableApps: List<LinkableAppOption>,
+    onDismiss: () -> Unit,
+    onConfirm: (String, Long, List<String>, List<String>) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var name by remember(institution.id) { mutableStateOf(institution.name) }
+    var colorHex by remember(institution.id) { mutableStateOf(institution.colorHex) }
+    var selectedPackages by remember(institution.id) { mutableStateOf(institution.linkedPackageNames) }
+    var smsSendersText by remember(institution.id) {
+        mutableStateOf(institution.smsSenders.joinToString(", "))
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = "Editar Banco y Notificaciones",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("Nombre del banco") },
+                shape = RoundedCornerShape(14.dp),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            LinkedAppDropdownSelector(
+                selectedPackages = selectedPackages,
+                linkableApps = linkableApps,
+                onPackagesChanged = { selectedPackages = it }
+            )
+            OutlinedTextField(
+                value = smsSendersText,
+                onValueChange = { smsSendersText = it },
+                label = { Text("Palabras clave en SMS (separadas por coma)") },
+                shape = RoundedCornerShape(14.dp),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Color del banco", style = MaterialTheme.typography.labelMedium)
+                ColorSwatchPicker(selectedColorHex = colorHex, onSelect = { colorHex = it })
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(0.8f)
+                ) {
+                    Text("Cancelar")
+                }
+                Button(
+                    enabled = name.isNotBlank(),
+                    shape = RoundedCornerShape(14.dp),
+                    onClick = {
+                        val parsedSenders = smsSendersText
+                            .split(",")
+                            .map { it.trim() }
+                            .filter { it.isNotBlank() }
+                        onConfirm(name, colorHex, selectedPackages, parsedSenders)
+                    },
+                    modifier = Modifier.weight(1.6f)
+                ) {
+                    Text("Guardar Cambios", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -1035,7 +1839,7 @@ private fun CreateSubAccountDialog(
     var currency by remember { mutableStateOf(defaultCurrency) }
     var currencyExpanded by remember { mutableStateOf(false) }
     var digitsHint by remember { mutableStateOf("") }
-    var initialBalanceText by remember { mutableStateOf("0") }
+    var initialBalanceRaw by remember { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1085,12 +1889,13 @@ private fun CreateSubAccountDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
-                    value = initialBalanceText,
-                    onValueChange = { initialBalanceText = it },
-                    label = { Text("Saldo inicial (${currency.name})") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
+                FormattedCurrencyTextField(
+                    rawValue = initialBalanceRaw,
+                    onRawValueChange = { initialBalanceRaw = it },
+                    currency = currency,
+                    label = "Saldo inicial (${currency.name})",
+                    overwriteInitialOnFirstType = true,
+                    allowNegative = true,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -1099,8 +1904,7 @@ private fun CreateSubAccountDialog(
             Button(
                 enabled = name.isNotBlank(),
                 onClick = {
-                    val major = initialBalanceText.replace(",", ".").toDoubleOrNull() ?: 0.0
-                    val minor = Money.fromMajor(major, currency).amountMinor
+                    val minor = CurrencyInputFormatter.parseRawToMinor(initialBalanceRaw, currency)
                     onConfirm(name, type, currency, digitsHint.ifBlank { null }, minor, null)
                 }
             ) { Text("Guardar") }

@@ -40,6 +40,9 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -327,6 +330,7 @@ fun AddMultiCurrencyTransactionDialog(
     var selectedCategory by remember(type) {
         mutableStateOf(matchingCategories.firstOrNull())
     }
+    var categoryMenuExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(paymentCurrency, selectedAccount.currency) {
         if (paymentCurrency != selectedAccount.currency) {
@@ -335,7 +339,7 @@ fun AddMultiCurrencyTransactionDialog(
         }
     }
 
-    val amountMajor = amountText.replace(",", ".").toDoubleOrNull() ?: 0.0
+    val amountMajor = CurrencyInputFormatter.parseRawToMajor(amountText)
     val effectiveRate = if (paymentCurrency == selectedAccount.currency) {
         1.0
     } else {
@@ -472,33 +476,21 @@ fun AddMultiCurrencyTransactionDialog(
                         }
                     }
 
-                    OutlinedTextField(
-                        value = amountText,
-                        onValueChange = { amountText = it },
-                        placeholder = {
-                            Text(
-                                "0",
-                                style = TextStyle(fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                            )
-                        },
+                    FormattedCurrencyTextField(
+                        rawValue = amountText,
+                        onRawValueChange = { amountText = it },
+                        currency = paymentCurrency,
                         textStyle = TextStyle(
                             fontSize = 26.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = MaterialTheme.colorScheme.onSurface
                         ),
-                        prefix = {
-                            Text(
-                                text = "${paymentCurrency.symbol} ",
-                                style = TextStyle(
-                                    fontSize = 22.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = accentColor
-                                )
-                            )
-                        },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        prefixTextStyle = TextStyle(
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = accentColor
+                        ),
                         shape = RoundedCornerShape(14.dp),
-                        singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
 
@@ -595,30 +587,59 @@ fun AddMultiCurrencyTransactionDialog(
                     }
                 }
             } else {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Categoría",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold
+                ExposedDropdownMenuBox(
+                    expanded = categoryMenuExpanded,
+                    onExpandedChange = { categoryMenuExpanded = !categoryMenuExpanded },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = selectedCategory?.name ?: "Seleccionar categoría",
+                        onValueChange = {},
+                        readOnly = true,
+                        singleLine = true,
+                        label = { Text("Categorías") },
+                        leadingIcon = selectedCategory?.let { cat ->
+                            {
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(cat.colorHex))
+                                )
+                            }
+                        },
+                        trailingIcon = {
+                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = categoryMenuExpanded)
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                            .fillMaxWidth()
                     )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ExposedDropdownMenu(
+                        expanded = categoryMenuExpanded,
+                        onDismissRequest = { categoryMenuExpanded = false }
                     ) {
                         matchingCategories.forEach { cat ->
-                            val isSelected = selectedCategory?.id == cat.id
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = { selectedCategory = cat },
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = cat.name,
+                                        fontWeight = if (selectedCategory?.id == cat.id) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
                                 leadingIcon = {
                                     Box(
                                         modifier = Modifier
-                                            .size(9.dp)
+                                            .size(10.dp)
                                             .clip(CircleShape)
                                             .background(Color(cat.colorHex))
                                     )
                                 },
-                                label = { Text(cat.name, style = MaterialTheme.typography.labelMedium) }
+                                onClick = {
+                                    selectedCategory = cat
+                                    categoryMenuExpanded = false
+                                }
                             )
                         }
                     }

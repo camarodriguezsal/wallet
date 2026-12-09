@@ -15,6 +15,7 @@ import com.camilo.wallet.domain.model.DefaultCatalog
 import com.camilo.wallet.domain.model.EvolutionChartConfig
 import com.camilo.wallet.domain.model.EvolutionGroupingMode
 import com.camilo.wallet.domain.model.EvolutionRangePreset
+import com.camilo.wallet.domain.model.FinancialInstitution
 import com.camilo.wallet.domain.model.NotificationProcessingStatus
 import com.camilo.wallet.domain.model.RawNotificationInput
 import com.camilo.wallet.domain.model.TransactionLifecycleStatus
@@ -476,5 +477,122 @@ class FinancialNlpAndLedgerUseCasesTest {
             assertThat(summary.evolutionSubtitleEs).isEqualTo("2026-11-01 a 2026-11-20 • Cada 5 días")
             cancelAndIgnoreRemainingEvents()
         }
+    }
+
+    @Test
+    fun `reorders Efectivo and Otros alongside banks, links custom bank to app package, and handles Google Wallet link with bank override`() = runTest {
+        ledgerRepo.ensureSeeded()
+        ledgerRepo.upsertAccount(
+            Account(
+                id = DefaultCatalog.ACCT_CASH_COP_ID,
+                institutionId = null,
+                parentAccountId = null,
+                name = "Efectivo COP",
+                type = AccountType.CASH,
+                currency = CurrencyCode.COP,
+                colorHex = DefaultCatalog.CASH_COLOR_HEX
+            )
+        )
+
+        // 1. Reorder standalone "Efectivo" and "Otros" to the top ahead of banks!
+        settingsRepo.setAccountGroupOrder(
+            listOf(
+                DefaultCatalog.GROUP_KEY_EFECTIVO,
+                "inst_lulo",
+                DefaultCatalog.GROUP_KEY_OTROS,
+                "inst_bancolombia"
+            )
+        )
+        observeDashboard(YearMonth.of(2026, 12)).test {
+            val summary = awaitItem()
+            val firstFourKeys = summary.institutionGroups.take(4).map { it.groupKey }
+            assertThat(firstFourKeys).isEqualTo(
+                listOf(
+                    DefaultCatalog.GROUP_KEY_EFECTIVO,
+                    "inst_lulo",
+                    DefaultCatalog.GROUP_KEY_OTROS,
+                    "inst_bancolombia"
+                )
+            )
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        // 2. Custom-named bank explicitly linked to an installed Android app package routes notifications from that app!
+        val customInst = FinancialInstitution(
+            id = "inst_mi_occidente",
+            institutionKey = "mi_occidente",
+            name = "Mi Cuenta Occidente",
+            countryCode = "CO",
+            linkedPackageNames = listOf("com.grupoaval.log.bancamovil"),
+            smsSenders = listOf("occidente")
+        )
+        ledgerRepo.upsertInstitution(customInst)
+        ledgerRepo.upsertAccount(
+            Account(
+                id = "acct_global_mi_occidente",
+                institutionId = customInst.id,
+                parentAccountId = null,
+                name = "Mi Cuenta Occidente (Global)",
+                type = AccountType.GLOBAL_INSTITUTION,
+                currency = CurrencyCode.COP
+            )
+        )
+        ledgerRepo.upsertMonitoredApp(
+            com.camilo.wallet.domain.model.MonitoredAppConfig(
+                packageName = "com.grupoaval.log.bancamovil",
+                displayName = "Banco de Occidente",
+                isEnabled = true,
+                isLikelyFinancialOrSms = true,
+                linkedInstitutionId = customInst.id
+            )
+        )
+        val customAppNotif = processNotification(
+            RawNotificationInput(
+                packageName = "com.grupoaval.log.bancamovil",
+                title = "Notificación",
+                body = "Compra aprobada por $35.000 en TIENDAS D1",
+                postedAtEpochMillis = dec8NoonMs
+            )
+        ) as NotificationProcessResult.Recorded
+        assertThat(customAppNotif.notification.processingStatus).isEqualTo(NotificationProcessingStatus.AUTO_POSTED)
+        assertThat(customAppNotif.affectedTransaction?.accountId).isEqualTo("acct_global_mi_occidente")
+
+        // 3. Link Google Wallet by default to Bancolombia -> standalone GW payment lands in Bancolombia!
+        settingsRepo.setGoogleWalletLinkedAccountId("acct_global_bancolombia")
+        val gwStandalone = processNotification(
+            RawNotificationInput(
+                packageName = "com.google.android.apps.walletnfcrel",
+                title = "CAFE QUINDIO",
+                body = "$ 14.500 •••• 7711",
+                postedAtEpochMillis = dec8NoonMs + 600_000L
+            )
+        ) as NotificationProcessResult.Recorded
+        assertThat(gwStandalone.notification.processingStatus).isEqualTo(NotificationProcessingStatus.AUTO_POSTED)
+        assertThat(gwStandalone.affectedTransaction?.accountId).isEqualTo("acct_global_bancolombia")
+
+        // 4. Google Wallet (default linked to Bancolombia) followed 10s later by Davivienda SMS for $52.000 ->
+        // merges into 1 transaction and upgrades to Davivienda (real bank wins over default GW link)!
+        val gwBeforeDav = processNotification(
+            RawNotificationInput(
+                packageName = "com.google.android.apps.walletnfcrel",
+                title = "RICO RAPIDO",
+                body = "$ 52.000 •••• 9911",
+                postedAtEpochMillis = dec8NoonMs + 1_200_000L
+            )
+        ) as NotificationProcessResult.Recorded
+        assertThat(gwBeforeDav.affectedTransaction?.accountId).isEqualTo("acct_global_bancolombia")
+
+        val davSmsAfterGw = processNotification(
+            RawNotificationInput(
+                packageName = "com.google.android.apps.messaging",
+                title = "Davivienda",
+                body = "DAVIVIENDA: Compra . Aprobado(a), $52,000, Tarjeta *0469, Hora 19:23,Lugar RICO RAPIDO .",
+                postedAtEpochMillis = dec8NoonMs + 1_210_000L
+            )
+        ) as NotificationProcessResult.Recorded
+        assertThat(davSmsAfterGw.notification.processingStatus).isEqualTo(NotificationProcessingStatus.MERGED_DUPLICATE)
+        assertThat(davSmsAfterGw.affectedTransaction?.accountId).isEqualTo("acct_global_davivienda")
+        assertThat(ledgerRepo.getTransactionsSnapshot().count { it.originalMoney == Money(5_200_000L, CurrencyCode.COP) })
+            .isEqualTo(1)
     }
 }
