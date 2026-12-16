@@ -4,6 +4,8 @@ import com.camilo.wallet.core.money.CurrencyCode
 import com.camilo.wallet.domain.model.Account
 import com.camilo.wallet.domain.model.AccountType
 import com.camilo.wallet.domain.model.AutoContributionRule
+import com.camilo.wallet.domain.model.BalanceTrendPeriod
+import com.camilo.wallet.domain.model.CashFlowPeriod
 import com.camilo.wallet.domain.model.Category
 import com.camilo.wallet.domain.model.DashboardWidgetId
 import com.camilo.wallet.domain.model.DefaultCatalog
@@ -121,6 +123,14 @@ class FakeWalletLedgerRepository : WalletLedgerRepository {
         suggestions.update { list -> list.filterNot { it.id == suggestion.id } + suggestion }
     }
 
+    override suspend fun upsertCategory(category: Category) {
+        categories.update { list -> list.filterNot { it.id == category.id } + category }
+    }
+
+    override suspend fun deleteCategory(categoryId: String) {
+        categories.update { list -> list.filterNot { it.id == categoryId } }
+    }
+
     override suspend fun upsertTransaction(transaction: LedgerTransaction) {
         transactions.update { list -> list.filterNot { it.id == transaction.id } + transaction }
     }
@@ -129,8 +139,18 @@ class FakeWalletLedgerRepository : WalletLedgerRepository {
         transactions.update { list -> list.filterNot { it.id == transactionId } }
     }
 
+    override suspend fun deleteTransactions(transactionIds: List<String>) {
+        val toRemove = transactionIds.toSet()
+        transactions.update { list -> list.filterNot { it.id in toRemove } }
+    }
+
     override suspend fun upsertNotification(record: NotificationRecord) {
         notifications.update { list -> list.filterNot { it.id == record.id } + record }
+    }
+
+    override suspend fun deleteNotifications(notificationIds: List<String>) {
+        val toRemove = notificationIds.toSet()
+        notifications.update { list -> list.filterNot { it.id in toRemove } }
     }
 
     override suspend fun upsertMonitoredApp(config: MonitoredAppConfig) {
@@ -256,7 +276,10 @@ class FakeSettingsRepository(
     private val allowSimulator = MutableStateFlow(true)
     private val widgetOrder = MutableStateFlow(DashboardWidgetId.DEFAULT_ORDER)
     private val evolutionConfig = MutableStateFlow(EvolutionChartConfig())
+    private val balanceTrendPeriod = MutableStateFlow(BalanceTrendPeriod.LAST_7_DAYS)
+    private val cashFlowPeriod = MutableStateFlow(CashFlowPeriod.THIS_MONTH)
     private val accountGroupOrder = MutableStateFlow<List<String>>(emptyList())
+    private val categoryOrder = MutableStateFlow<List<String>>(emptyList())
     private val googleWalletLinkedAccountId = MutableStateFlow<String?>(null)
     private var initialSeedDone = false
 
@@ -266,7 +289,10 @@ class FakeSettingsRepository(
     override fun observeAllowAllFinancialNotificationsInSimulator(): Flow<Boolean> = allowSimulator
     override fun observeDashboardWidgetOrder(): Flow<List<DashboardWidgetId>> = widgetOrder
     override fun observeEvolutionChartConfig(): Flow<EvolutionChartConfig> = evolutionConfig
+    override fun observeBalanceTrendPeriod(): Flow<BalanceTrendPeriod> = balanceTrendPeriod
+    override fun observeCashFlowPeriod(): Flow<CashFlowPeriod> = cashFlowPeriod
     override fun observeAccountGroupOrder(): Flow<List<String>> = accountGroupOrder
+    override fun observeCategoryOrder(): Flow<List<String>> = categoryOrder
     override fun observeGoogleWalletLinkedAccountId(): Flow<String?> = googleWalletLinkedAccountId
 
     override suspend fun getBaseCurrency(): CurrencyCode = baseCurrency.value
@@ -291,8 +317,20 @@ class FakeSettingsRepository(
         evolutionConfig.value = config
     }
 
+    override suspend fun setBalanceTrendPeriod(period: BalanceTrendPeriod) {
+        balanceTrendPeriod.value = period
+    }
+
+    override suspend fun setCashFlowPeriod(period: CashFlowPeriod) {
+        cashFlowPeriod.value = period
+    }
+
     override suspend fun setAccountGroupOrder(orderedGroupKeys: List<String>) {
         accountGroupOrder.value = orderedGroupKeys
+    }
+
+    override suspend fun setCategoryOrder(orderedCategoryIds: List<String>) {
+        categoryOrder.value = orderedCategoryIds
     }
 
     override suspend fun getGoogleWalletLinkedAccountId(): String? = googleWalletLinkedAccountId.value

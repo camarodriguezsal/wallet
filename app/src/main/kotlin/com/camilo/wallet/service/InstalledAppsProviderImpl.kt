@@ -1,10 +1,12 @@
 package com.camilo.wallet.service
 
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.Settings
+import androidx.core.app.NotificationManagerCompat
 import com.camilo.wallet.domain.repository.InstalledAppInfo
 import com.camilo.wallet.domain.repository.InstalledAppsProvider
 import kotlinx.coroutines.Dispatchers
@@ -43,6 +45,16 @@ class InstalledAppsProviderImpl(
 
     override fun isNotificationListenerEnabled(): Boolean {
         val cn = ComponentName(context, FinancialNotificationListenerService::class.java)
+        val nm = context.getSystemService(NotificationManager::class.java)
+        if (nm != null && runCatching { nm.isNotificationListenerAccessGranted(cn) }.getOrNull() == true) {
+            return true
+        }
+        val enabledPkgs = runCatching {
+            NotificationManagerCompat.getEnabledListenerPackages(context)
+        }.getOrDefault(emptySet())
+        if (context.packageName in enabledPkgs) {
+            return true
+        }
         val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
             ?: return false
         return flat.split(":").any { ComponentName.unflattenFromString(it) == cn }

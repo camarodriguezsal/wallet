@@ -5,25 +5,41 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -68,7 +84,9 @@ fun WalletAppRoot(
     var focusedAccountGroupKey by rememberSaveable { mutableStateOf<String?>(null) }
     var focusedAccountFromDashboard by rememberSaveable { mutableStateOf(false) }
     var openNlpInSettings by rememberSaveable { mutableStateOf(false) }
+    var openAddBankInAccounts by rememberSaveable { mutableStateOf(false) }
     var showAddTxDialog by rememberSaveable { mutableStateOf(false) }
+    var showCreateAutoContribFromHome by rememberSaveable { mutableStateOf(false) }
     var editingTransaction by remember { mutableStateOf<com.camilo.wallet.domain.model.LedgerTransaction?>(null) }
     var pendingFileExport by remember { mutableStateOf<WalletUiEffect.RequestSaveFile?>(null) }
 
@@ -174,9 +192,24 @@ fun WalletAppRoot(
     }
 
     LaunchedEffect(Unit) {
+        var activeSnackbarJob: Job? = null
         viewModel.effects.collect { effect ->
             when (effect) {
-                is WalletUiEffect.ShowSnackbar -> snackbarHostState.showSnackbar(effect.message)
+                is WalletUiEffect.ShowSnackbar -> {
+                    activeSnackbarJob?.cancel()
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    activeSnackbarJob = launch {
+                        val showJob = launch {
+                            snackbarHostState.showSnackbar(
+                                message = effect.message,
+                                duration = SnackbarDuration.Indefinite
+                            )
+                        }
+                        delay(1800L)
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        showJob.cancel()
+                    }
+                }
                 is WalletUiEffect.RequestSaveFile -> {
                     pendingFileExport = effect
                     createDocumentLauncher.launch(effect.suggestedFileName)
@@ -199,55 +232,77 @@ fun WalletAppRoot(
         Unit
     }
 
-    val pendingInboxCount = state.dashboard?.pendingReviewNotifications?.size ?: 0
-    val pendingSubAccountsCount = state.dashboard?.pendingSubAccountSuggestions?.size ?: 0
-
     CustomWalletTheme(darkTheme = isDark) {
         Scaffold(
-            snackbarHost = { SnackbarHost(snackbarHostState) },
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                ) { data ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.86f),
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                        ),
+                        shadowElevation = 2.dp
+                    ) {
+                        Text(
+                            text = data.visuals.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                        )
+                    }
+                }
+            },
             floatingActionButton = {
                 val showFab = currentTab == MainTab.DASHBOARD ||
                     currentTab == MainTab.TRANSACTIONS ||
                     (currentTab == MainTab.ACCOUNTS && focusedAccountGroupKey != null)
                 if (showFab) {
-                    FloatingActionButton(onClick = {
-                        editingTransaction = null
-                        showAddTxDialog = true
-                    }) {
+                    FloatingActionButton(
+                        onClick = {
+                            editingTransaction = null
+                            showAddTxDialog = true
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ) {
                         Icon(Icons.Default.Add, contentDescription = "Registrar movimiento")
                     }
                 }
             },
             bottomBar = {
-                NavigationBar {
-                    MainTab.entries.forEach { tab ->
-                        val badgeCount = when (tab) {
-                            MainTab.SETTINGS -> pendingInboxCount
-                            MainTab.ACCOUNTS -> pendingSubAccountsCount
-                            else -> 0
-                        }
-                        NavigationBarItem(
-                            selected = currentTab == tab,
-                            onClick = { navigateToTab(tab) },
-                            icon = {
-                                if (badgeCount > 0) {
-                                    BadgedBox(badge = { Badge { Text("$badgeCount") } }) {
-                                        Icon(tab.icon, contentDescription = tab.title)
-                                    }
-                                } else {
+                Column {
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                    )
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 0.dp
+                    ) {
+                        MainTab.entries.forEach { tab ->
+                            NavigationBarItem(
+                                selected = currentTab == tab,
+                                onClick = { navigateToTab(tab) },
+                                icon = {
                                     Icon(tab.icon, contentDescription = tab.title)
+                                },
+                                label = {
+                                    Text(
+                                        text = tab.title,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
                                 }
-                            },
-                            label = {
-                                Text(
-                                    text = tab.title,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                            }
-                        )
+                            )
+                        }
                     }
                 }
             }
@@ -256,62 +311,86 @@ fun WalletAppRoot(
             androidx.compose.foundation.layout.Box(
                 modifier = Modifier.consumeWindowInsets(innerPadding)
             ) {
-                when (currentTab) {
-                    MainTab.DASHBOARD -> DashboardScreen(
-                        state = state,
-                        contentPadding = innerPadding,
-                        onAction = viewModel::onAction,
-                        onNavigateToInbox = navigateToNlpFromDashboard,
-                        onNavigateToAccounts = { navigateToTab(MainTab.ACCOUNTS) },
-                        onNavigateToAccountGroup = navigateToAccountGroupFromDashboard,
-                        onEditTransaction = { tx ->
-                            editingTransaction = tx
-                            showAddTxDialog = true
-                        },
-                        onOpenNotificationAccessSettings = openNotificationSettings
-                    )
+                AnimatedContent(
+                    targetState = currentTab,
+                    transitionSpec = {
+                        (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                            scaleIn(initialScale = 0.985f, animationSpec = tween(220, easing = FastOutSlowInEasing)))
+                            .togetherWith(fadeOut(tween(140, easing = FastOutSlowInEasing)))
+                    },
+                    label = "main_tab_transition"
+                ) { tab ->
+                    when (tab) {
+                        MainTab.DASHBOARD -> DashboardScreen(
+                            state = state,
+                            contentPadding = innerPadding,
+                            onAction = viewModel::onAction,
+                            onNavigateToInbox = navigateToNlpFromDashboard,
+                            onNavigateToAccounts = { navigateToTab(MainTab.ACCOUNTS) },
+                            onOpenAutoContributions = { showCreateAutoContribFromHome = true },
+                            onNavigateToAccountGroup = navigateToAccountGroupFromDashboard,
+                            onNavigateToTransactions = { navigateToTab(MainTab.TRANSACTIONS) },
+                            onOpenAddBank = {
+                                openAddBankInAccounts = true
+                                navigateToTab(MainTab.ACCOUNTS)
+                            },
+                            onEditTransaction = { tx ->
+                                editingTransaction = tx
+                                showAddTxDialog = true
+                            },
+                            onOpenNotificationAccessSettings = openNotificationSettings
+                        )
 
-                    MainTab.ACCOUNTS -> AccountsScreen(
-                        state = state,
-                        contentPadding = innerPadding,
-                        focusedGroupKey = focusedAccountGroupKey,
-                        onSelectFocusedGroup = { groupKey ->
-                            focusedAccountGroupKey = groupKey
-                            if (groupKey == null) {
+                        MainTab.ACCOUNTS -> AccountsScreen(
+                            state = state,
+                            contentPadding = innerPadding,
+                            focusedGroupKey = focusedAccountGroupKey,
+                            openAddBankDirectly = openAddBankInAccounts,
+                            onConsumeOpenAddBank = { openAddBankInAccounts = false },
+                            onSelectFocusedGroup = { groupKey ->
+                                focusedAccountGroupKey = groupKey
                                 focusedAccountFromDashboard = false
-                            } else {
-                                focusedAccountFromDashboard = false
+                            },
+                            onEditTransaction = { tx ->
+                                editingTransaction = tx
+                                showAddTxDialog = true
+                            },
+                            onAction = viewModel::onAction
+                        )
+
+                        MainTab.TRANSACTIONS -> TransactionsScreen(
+                            state = state,
+                            contentPadding = innerPadding,
+                            onEditTransaction = { tx ->
+                                editingTransaction = tx
+                                showAddTxDialog = true
+                            },
+                            onAction = viewModel::onAction
+                        )
+
+                        MainTab.SETTINGS -> SettingsScreen(
+                            state = state,
+                            contentPadding = innerPadding,
+                            openNlpDirectly = openNlpInSettings,
+                            onConsumeOpenNlpDirectly = { openNlpInSettings = false },
+                            onAction = viewModel::onAction,
+                            onOpenNotificationAccessSettings = openNotificationSettings,
+                            onRequestImportJsonFile = {
+                                openDocumentLauncher.launch(arrayOf("application/json", "text/*"))
                             }
-                        },
-                        onEditTransaction = { tx ->
-                            editingTransaction = tx
-                            showAddTxDialog = true
-                        },
-                        onAction = viewModel::onAction
-                    )
-
-                    MainTab.TRANSACTIONS -> TransactionsScreen(
-                        state = state,
-                        contentPadding = innerPadding,
-                        onEditTransaction = { tx ->
-                            editingTransaction = tx
-                            showAddTxDialog = true
-                        },
-                        onAction = viewModel::onAction
-                    )
-
-                    MainTab.SETTINGS -> SettingsScreen(
-                        state = state,
-                        contentPadding = innerPadding,
-                        openNlpDirectly = openNlpInSettings,
-                        onConsumeOpenNlpDirectly = { openNlpInSettings = false },
-                        onAction = viewModel::onAction,
-                        onOpenNotificationAccessSettings = openNotificationSettings,
-                        onRequestImportJsonFile = {
-                            openDocumentLauncher.launch(arrayOf("application/json", "text/*"))
-                        }
-                    )
+                        )
+                    }
                 }
+            }
+
+            if (showCreateAutoContribFromHome) {
+                CreateAutoContributionDialog(
+                    accounts = state.accounts,
+                    categories = state.categories,
+                    preselectedTargetAccountId = null,
+                    onDismiss = { showCreateAutoContribFromHome = false },
+                    onAction = viewModel::onAction
+                )
             }
 
             if (showAddTxDialog) {

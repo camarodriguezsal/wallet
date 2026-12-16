@@ -3,6 +3,8 @@ package com.camilo.wallet.domain.repository
 import com.camilo.wallet.core.money.CurrencyCode
 import com.camilo.wallet.domain.model.Account
 import com.camilo.wallet.domain.model.AutoContributionRule
+import com.camilo.wallet.domain.model.BalanceTrendPeriod
+import com.camilo.wallet.domain.model.CashFlowPeriod
 import com.camilo.wallet.domain.model.Category
 import com.camilo.wallet.domain.model.DashboardWidgetId
 import com.camilo.wallet.domain.model.DiscoveredSubAccountSuggestion
@@ -46,9 +48,13 @@ interface WalletLedgerRepository {
     suspend fun deleteAccount(accountId: String, moveTransactionsToOtros: Boolean = true)
     suspend fun updateAccountsOrder(orderedAccountIds: List<String>)
     suspend fun upsertSubAccountSuggestion(suggestion: DiscoveredSubAccountSuggestion)
+    suspend fun upsertCategory(category: Category)
+    suspend fun deleteCategory(categoryId: String)
     suspend fun upsertTransaction(transaction: LedgerTransaction)
     suspend fun deleteTransaction(transactionId: String)
+    suspend fun deleteTransactions(transactionIds: List<String>)
     suspend fun upsertNotification(record: NotificationRecord)
+    suspend fun deleteNotifications(notificationIds: List<String>)
     suspend fun upsertMonitoredApp(config: MonitoredAppConfig)
     suspend fun upsertAutoContributionRule(rule: AutoContributionRule)
     suspend fun deleteAutoContributionRule(ruleId: String)
@@ -83,7 +89,10 @@ interface SettingsRepository {
     fun observeAllowAllFinancialNotificationsInSimulator(): Flow<Boolean>
     fun observeDashboardWidgetOrder(): Flow<List<DashboardWidgetId>>
     fun observeEvolutionChartConfig(): Flow<EvolutionChartConfig>
+    fun observeBalanceTrendPeriod(): Flow<BalanceTrendPeriod>
+    fun observeCashFlowPeriod(): Flow<CashFlowPeriod>
     fun observeAccountGroupOrder(): Flow<List<String>>
+    fun observeCategoryOrder(): Flow<List<String>>
     fun observeGoogleWalletLinkedAccountId(): Flow<String?>
 
     suspend fun getBaseCurrency(): CurrencyCode
@@ -93,7 +102,10 @@ interface SettingsRepository {
     suspend fun setThemePreference(preference: AppThemePreference)
     suspend fun setDashboardWidgetOrder(order: List<DashboardWidgetId>)
     suspend fun setEvolutionChartConfig(config: EvolutionChartConfig)
+    suspend fun setBalanceTrendPeriod(period: BalanceTrendPeriod)
+    suspend fun setCashFlowPeriod(period: CashFlowPeriod)
     suspend fun setAccountGroupOrder(orderedGroupKeys: List<String>)
+    suspend fun setCategoryOrder(orderedCategoryIds: List<String>)
     suspend fun getGoogleWalletLinkedAccountId(): String?
     suspend fun setGoogleWalletLinkedAccountId(accountId: String?)
     suspend fun hasCompletedInitialSeed(): Boolean

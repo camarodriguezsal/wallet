@@ -4,6 +4,8 @@ import com.camilo.wallet.core.money.CurrencyCode
 import com.camilo.wallet.core.money.Money
 import com.camilo.wallet.domain.model.Account
 import com.camilo.wallet.domain.model.AutoContributionRule
+import com.camilo.wallet.domain.model.BalanceTrendPeriod
+import com.camilo.wallet.domain.model.CashFlowPeriod
 import com.camilo.wallet.domain.model.Category
 import com.camilo.wallet.domain.model.DiscoveredSubAccountSuggestion
 import com.camilo.wallet.domain.model.EvolutionChartConfig
@@ -21,9 +23,11 @@ import com.camilo.wallet.domain.repository.SettingsRepository
 import com.camilo.wallet.domain.repository.WalletLedgerRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.temporal.ChronoUnit
+import java.time.temporal.TemporalAdjusters
 
 data class AccountBalanceOverview(
     val account: Account,
@@ -55,6 +59,13 @@ data class MonthlyTrendPoint(
     val expenseInBase: Money
 )
 
+data class BalanceTrendPoint(
+    val dateIso: String,
+    val axisLabelEs: String,
+    val fullDateLabelEs: String,
+    val balanceInBase: Money
+)
+
 data class DashboardSummary(
     val baseCurrency: CurrencyCode,
     val totalNetWorthInBase: Money,
@@ -72,7 +83,11 @@ data class DashboardSummary(
     val latestFxProviderLabel: String,
     val activeAutoContributionRules: List<AutoContributionRule> = emptyList(),
     val evolutionConfig: EvolutionChartConfig = EvolutionChartConfig(),
-    val evolutionSubtitleEs: String = "Últimos 6 meses"
+    val evolutionSubtitleEs: String = "Últimos 6 meses",
+    val cashFlowPeriod: CashFlowPeriod = CashFlowPeriod.THIS_MONTH,
+    val balanceTrendPeriod: BalanceTrendPeriod = BalanceTrendPeriod.LAST_7_DAYS,
+    val balanceTrendPoints: List<BalanceTrendPoint> = emptyList(),
+    val balanceTrendDeltaInBase: Money = Money.zero(baseCurrency)
 )
 
 class ObserveDashboardSummaryUseCase(
@@ -102,13 +117,21 @@ class ObserveDashboardSummaryUseCase(
             Quad(pendingNotifs, suggestions, baseCurrency, cachedRates)
         }
 
+        val prefsFlow = combine(
+            settingsRepository.observeEvolutionChartConfig(),
+            settingsRepository.observeAccountGroupOrder(),
+            settingsRepository.observeBalanceTrendPeriod(),
+            settingsRepository.observeCashFlowPeriod()
+        ) { evoConfig, groupOrder, trendPeriod, cashFlowPeriod ->
+            Quad(evoConfig, groupOrder, trendPeriod, cashFlowPeriod)
+        }
+
         return combine(
             coreFlow,
             auxFlow,
             ledgerRepository.observeAutoContributionRules(),
-            settingsRepository.observeEvolutionChartConfig(),
-            settingsRepository.observeAccountGroupOrder()
-        ) { core, aux, autoRules, evolutionConfig, accountGroupOrder ->
+            prefsFlow
+        ) { core, aux, autoRules, prefs ->
             buildSummary(
                 institutions = core.first,
                 accounts = core.second.filter { !it.isArchived },
@@ -119,8 +142,10 @@ class ObserveDashboardSummaryUseCase(
                 baseCurrency = aux.third,
                 cachedRates = aux.fourth,
                 autoContributionRules = autoRules.filter { it.isEnabled },
-                evolutionConfig = evolutionConfig,
-                accountGroupOrder = accountGroupOrder,
+                evolutionConfig = prefs.first,
+                accountGroupOrder = prefs.second,
+                balanceTrendPeriod = prefs.third,
+                cashFlowPeriod = prefs.fourth,
                 referenceYearMonth = referenceYearMonth
             )
         }
@@ -138,6 +163,8 @@ class ObserveDashboardSummaryUseCase(
         autoContributionRules: List<AutoContributionRule> = emptyList(),
         evolutionConfig: EvolutionChartConfig = EvolutionChartConfig(),
         accountGroupOrder: List<String> = emptyList(),
+        balanceTrendPeriod: BalanceTrendPeriod = BalanceTrendPeriod.LAST_7_DAYS,
+        cashFlowPeriod: CashFlowPeriod = CashFlowPeriod.THIS_MONTH,
         referenceYearMonth: YearMonth = YearMonth.now(),
         referenceDate: LocalDate = LocalDate.now()
     ): DashboardSummary {
@@ -290,18 +317,33 @@ class ObserveDashboardSummaryUseCase(
             return tx.originalMoney.convertTo(baseCurrency, rate)
         }
 
-        val currentYmPrefix = referenceYearMonth.toString() // e.g. "2026-12"
-        val currentMonthTxs = approvedTxs.filter { it.dateIso.startsWith(currentYmPrefix) }
+        val cashFlowStartDate = when (cashFlowPeriod) {
+            CashFlowPeriod.TODAY -> referenceDate
+            CashFlowPeriod.THIS_WEEK -> referenceDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+            CashFlowPeriod.LAST_7_DAYS -> referenceDate.minusDays(6)
+            CashFlowPeriod.THIS_MONTH -> referenceYearMonth.atDay(1)
+            CashFlowPeriod.LAST_30_DAYS -> referenceDate.minusDays(29)
+            CashFlowPeriod.THIS_YEAR -> referenceDate.withDayOfYear(1)
+        }
+        val cashFlowEndDate = if (cashFlowPeriod == CashFlowPeriod.THIS_MONTH) {
+            referenceYearMonth.atEndOfMonth()
+        } else {
+            referenceDate
+        }
+        val cashFlowTxs = approvedTxs.filter { tx ->
+            val parsed = runCatching { LocalDate.parse(tx.dateIso) }.getOrNull()
+            parsed != null && !parsed.isBefore(cashFlowStartDate) && !parsed.isAfter(cashFlowEndDate)
+        }
 
-        val monthIncomeMinor = currentMonthTxs
+        val monthIncomeMinor = cashFlowTxs
             .filter { it.type == TransactionType.INCOME }
             .sumOf { txAmountInBase(it).amountMinor }
-        val monthExpenseMinor = currentMonthTxs
+        val monthExpenseMinor = cashFlowTxs
             .filter { it.type == TransactionType.EXPENSE }
             .sumOf { txAmountInBase(it).amountMinor }
 
-        // 4. Category breakdown for current month expenses (fallback to all approved expenses if current month empty)
-        val expensePool = currentMonthTxs.filter { it.type == TransactionType.EXPENSE }
+        // 4. Category breakdown for selected cash-flow period expenses (fallback to all approved expenses if empty)
+        val expensePool = cashFlowTxs.filter { it.type == TransactionType.EXPENSE }
             .ifEmpty { approvedTxs.filter { it.type == TransactionType.EXPENSE } }
         val categoriesById = categories.associateBy { it.id }
         val totalCategoryPoolMinor = expensePool.sumOf { txAmountInBase(it).amountMinor }.coerceAtLeast(1L)
@@ -330,6 +372,22 @@ class ObserveDashboardSummaryUseCase(
             txAmountInBase = ::txAmountInBase
         )
 
+        // 5b. Total Balance Trend (day-by-day net worth over chosen period!)
+        val balanceTrendPoints = buildBalanceTrendSeries(
+            accounts = accounts,
+            approvedTxs = approvedTxs,
+            period = balanceTrendPeriod,
+            baseCurrency = baseCurrency,
+            cachedRates = cachedRates,
+            referenceDate = referenceDate
+        )
+        val balanceTrendDeltaMinor = if (balanceTrendPoints.size >= 2) {
+            balanceTrendPoints.last().balanceInBase.amountMinor -
+                balanceTrendPoints.first().balanceInBase.amountMinor
+        } else {
+            0L
+        }
+
         val latestProvider = cachedRates.maxByOrNull { it.fetchedAtEpochMillis }?.provider ?: "Tasas locales de referencia"
 
         return DashboardSummary(
@@ -349,8 +407,105 @@ class ObserveDashboardSummaryUseCase(
             latestFxProviderLabel = latestProvider,
             activeAutoContributionRules = autoContributionRules,
             evolutionConfig = evolutionConfig,
-            evolutionSubtitleEs = evolutionSubtitle
+            evolutionSubtitleEs = evolutionSubtitle,
+            cashFlowPeriod = cashFlowPeriod,
+            balanceTrendPeriod = balanceTrendPeriod,
+            balanceTrendPoints = balanceTrendPoints,
+            balanceTrendDeltaInBase = Money(balanceTrendDeltaMinor, baseCurrency)
         )
+    }
+
+    private fun buildBalanceTrendSeries(
+        accounts: List<Account>,
+        approvedTxs: List<LedgerTransaction>,
+        period: BalanceTrendPeriod,
+        baseCurrency: CurrencyCode,
+        cachedRates: List<ExchangeRateQuote>,
+        referenceDate: LocalDate
+    ): List<BalanceTrendPoint> {
+        val monthNamesEs = listOf("Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic")
+        val startDate = when (period) {
+            BalanceTrendPeriod.THIS_WEEK -> referenceDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+            BalanceTrendPeriod.LAST_7_DAYS -> referenceDate.minusDays(6)
+            BalanceTrendPeriod.LAST_30_DAYS -> referenceDate.minusDays(29)
+            BalanceTrendPeriod.THIS_MONTH -> referenceDate.withDayOfMonth(1)
+            BalanceTrendPeriod.THIS_YEAR -> referenceDate.withDayOfYear(1)
+        }
+        val totalDays = ChronoUnit.DAYS.between(startDate, referenceDate).coerceAtLeast(0L).toInt()
+        val sampleStep = when {
+            totalDays <= 31 -> 1
+            totalDays <= 120 -> 4
+            else -> 12
+        }
+
+        val sampleDates = buildList {
+            var d = startDate
+            while (!d.isAfter(referenceDate)) {
+                add(d)
+                d = d.plusDays(sampleStep.toLong())
+            }
+            if (isEmpty() || last() != referenceDate) {
+                add(referenceDate)
+            }
+        }
+
+        val parsedTxs = approvedTxs.mapNotNull { tx ->
+            val d = runCatching { LocalDate.parse(tx.dateIso) }.getOrNull() ?: return@mapNotNull null
+            d to tx
+        }
+        val accountsById = accounts.associateBy { it.id }
+        val rateToBaseByCurrency = accounts.map { it.currency }.distinct().associateWith { curr ->
+            exchangeRateRepository.getCachedOrFallbackRateSync(curr, baseCurrency, "latest", cachedRates)
+        }
+
+        return sampleDates.map { targetDay ->
+            val nativeByAcct = accounts.associate { it.id to it.initialBalanceMinor }.toMutableMap()
+            for ((txDate, tx) in parsedTxs) {
+                if (txDate.isAfter(targetDay)) continue
+                when (tx.type) {
+                    TransactionType.EXPENSE -> {
+                        nativeByAcct[tx.accountId] = (nativeByAcct[tx.accountId] ?: 0L) - tx.accountMoney.amountMinor
+                    }
+                    TransactionType.INCOME -> {
+                        nativeByAcct[tx.accountId] = (nativeByAcct[tx.accountId] ?: 0L) + tx.accountMoney.amountMinor
+                    }
+                    TransactionType.TRANSFER -> {
+                        nativeByAcct[tx.accountId] = (nativeByAcct[tx.accountId] ?: 0L) - tx.accountMoney.amountMinor
+                        val destId = tx.destinationAccountId
+                        if (destId != null) {
+                            val destAcct = accountsById[destId]
+                            val creditedMinor = tx.destinationMoney?.amountMinor ?: if (destAcct != null) {
+                                val r = exchangeRateRepository.getCachedOrFallbackRateSync(
+                                    tx.originalMoney.currency, destAcct.currency, tx.dateIso, cachedRates
+                                )
+                                tx.originalMoney.convertTo(destAcct.currency, r).amountMinor
+                            } else {
+                                0L
+                            }
+                            nativeByAcct[destId] = (nativeByAcct[destId] ?: 0L) + creditedMinor
+                        }
+                    }
+                }
+            }
+            val totalMinorOnDay = accounts.sumOf { acct ->
+                val native = Money(nativeByAcct[acct.id] ?: 0L, acct.currency)
+                val r = rateToBaseByCurrency[acct.currency] ?: 1.0
+                native.convertTo(baseCurrency, r).amountMinor
+            }
+            val shortMonth = monthNamesEs[targetDay.monthValue - 1]
+            val axisLabel = if (period == BalanceTrendPeriod.THIS_YEAR && totalDays > 60) {
+                shortMonth
+            } else {
+                "${targetDay.dayOfMonth} $shortMonth"
+            }
+            val fullLabel = "${targetDay.dayOfMonth} $shortMonth ${targetDay.year}"
+            BalanceTrendPoint(
+                dateIso = targetDay.toString(),
+                axisLabelEs = axisLabel,
+                fullDateLabelEs = fullLabel,
+                balanceInBase = Money(totalMinorOnDay, baseCurrency)
+            )
+        }
     }
 
     private fun buildEvolutionTrend(

@@ -670,5 +670,75 @@ class FinancialNlpAndLedgerUseCasesTest {
         assertThat(edited.dateIso).isEqualTo(originalTx.dateIso)
         assertThat(edited.linkedNotificationIds).isEqualTo(originalTx.linkedNotificationIds)
         assertThat(edited.source).isEqualTo(originalTx.source)
+
+        // 3. User also adjusts the transaction's date & time via Advanced Options (2026-11-15 14:30)
+        val pastDateMs = java.time.LocalDate.of(2026, 11, 15)
+            .atTime(14, 30)
+            .atZone(java.time.ZoneId.systemDefault())
+            .toInstant()
+            .toEpochMilli()
+        val editedDate = recordManual(
+            existingTransactionId = originalTx.id,
+            type = TransactionType.EXPENSE,
+            originalMoney = Money(600L, CurrencyCode.EUR),
+            accountId = "acct_global_bancolombia",
+            categoryId = DefaultCatalog.CAT_DINING,
+            merchantName = "CAFE MADRID",
+            note = "Corregido a euros y fecha",
+            overrideTimestampEpochMillis = pastDateMs
+        )!!
+        assertThat(editedDate.dateIso).isEqualTo("2026-11-15")
+        assertThat(editedDate.timestampEpochMillis).isEqualTo(pastDateMs)
+        assertThat(editedDate.linkedNotificationIds).isEqualTo(originalTx.linkedNotificationIds)
+    }
+
+    @Test
+    fun `computes daily Total Balance Trend points and period delta over last 7 days`() = runTest {
+        ledgerRepo.ensureSeeded()
+        val bcol = ledgerRepo.getAccountsSnapshot().first { it.id == "acct_global_bancolombia" }
+        ledgerRepo.upsertAccount(bcol.copy(initialBalanceMinor = 100_000_000L)) // $1,000,000 COP
+
+        val refDate = java.time.LocalDate.of(2026, 12, 9)
+        val day1Ms = refDate.minusDays(5).atTime(10, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val day2Ms = refDate.minusDays(2).atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+
+        // Dec 4: +$500,000 income -> balance becomes $1,500,000
+        recordManual(
+            type = TransactionType.INCOME,
+            originalMoney = Money(50_000_000L, CurrencyCode.COP),
+            accountId = "acct_global_bancolombia",
+            categoryId = DefaultCatalog.CAT_SALARY,
+            merchantName = "Pago",
+            overrideTimestampEpochMillis = day1Ms
+        )
+        // Dec 7: -$200,000 expense -> balance becomes $1,300,000
+        recordManual(
+            type = TransactionType.EXPENSE,
+            originalMoney = Money(20_000_000L, CurrencyCode.COP),
+            accountId = "acct_global_bancolombia",
+            categoryId = DefaultCatalog.CAT_DINING,
+            merchantName = "Cena",
+            overrideTimestampEpochMillis = day2Ms
+        )
+
+        val summary = observeDashboard.buildSummary(
+            institutions = ledgerRepo.getInstitutionsSnapshot(),
+            accounts = ledgerRepo.getAccountsSnapshot(),
+            categories = ledgerRepo.getCategoriesSnapshot(),
+            transactions = ledgerRepo.getTransactionsSnapshot(),
+            pendingNotifs = emptyList(),
+            suggestions = emptyList(),
+            baseCurrency = CurrencyCode.COP,
+            cachedRates = emptyList(),
+            balanceTrendPeriod = com.camilo.wallet.domain.model.BalanceTrendPeriod.LAST_7_DAYS,
+            referenceYearMonth = YearMonth.of(2026, 12),
+            referenceDate = refDate
+        )
+
+        // 7 daily points: Dec 3 ($1.0M), Dec 4..6 ($1.5M), Dec 7..9 ($1.3M) -> delta = +$300,000
+        assertThat(summary.balanceTrendPoints).hasSize(7)
+        assertThat(summary.balanceTrendPoints.first().balanceInBase).isEqualTo(Money(100_000_000L, CurrencyCode.COP))
+        assertThat(summary.balanceTrendPoints.last().balanceInBase).isEqualTo(Money(130_000_000L, CurrencyCode.COP))
+        assertThat(summary.balanceTrendDeltaInBase).isEqualTo(Money(30_000_000L, CurrencyCode.COP))
     }
 }

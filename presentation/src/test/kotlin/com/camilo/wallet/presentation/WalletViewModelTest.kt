@@ -6,6 +6,7 @@ import assertk.assertions.hasSize
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isNotNull
+import assertk.assertions.isTrue
 import com.camilo.wallet.core.money.CurrencyCode
 import com.camilo.wallet.core.money.Money
 import com.camilo.wallet.domain.model.Account
@@ -13,7 +14,10 @@ import com.camilo.wallet.domain.model.AccountType
 import com.camilo.wallet.domain.model.AutoContributionFundingMode
 import com.camilo.wallet.domain.model.AutoContributionRule
 import com.camilo.wallet.domain.model.AutoContributionTriggerType
+import com.camilo.wallet.domain.model.BalanceTrendPeriod
+import com.camilo.wallet.domain.model.CashFlowPeriod
 import com.camilo.wallet.domain.model.Category
+import com.camilo.wallet.domain.model.CategoryType
 import com.camilo.wallet.domain.model.ContributionFrequency
 import com.camilo.wallet.domain.model.DashboardWidgetId
 import com.camilo.wallet.domain.model.DefaultCatalog
@@ -104,6 +108,7 @@ class WalletViewModelTest {
         viewModel.uiState.test {
             val ready = awaitItem()
             assertThat(ready.isLoading).isFalse()
+            assertThat(ready.isNotificationAccessGranted).isTrue()
             assertThat(ready.baseCurrency).isEqualTo(CurrencyCode.COP)
 
             // Record manual multi-currency payment: USD 10.00 from Bancolombia Global (COP) at rate 4200.0
@@ -166,6 +171,40 @@ class WalletViewModelTest {
             assertThat(afterAutoSavings.autoContributionRules).hasSize(1)
             // 1 Amazon purchase + 1 Payroll income + 1 Auto-savings 10% transfer = 3 transactions!
             assertThat(afterAutoSavings.allTransactions).hasSize(3)
+
+            // Test custom category creation, CashFlowPeriod + BalanceTrendPeriod.THIS_WEEK, and multi-delete notifications
+            val initialCatCount = afterAutoSavings.categories.size
+            viewModel.onAction(WalletAction.CreateCategory("Mascotas", CategoryType.EXPENSE, 0xFF2E7D32L))
+            val afterCatCreate = expectMostRecentItem()
+            assertThat(afterCatCreate.categories).hasSize(initialCatCount + 1)
+            val createdCat = afterCatCreate.categories.first { it.name == "Mascotas" }
+            // Reorder so the new custom category is #1!
+            val reorderedIds = listOf(createdCat.id) + afterCatCreate.categories.filter { it.id != createdCat.id }.map { it.id }
+            viewModel.onAction(WalletAction.ReorderCategories(reorderedIds))
+            val afterCatReorder = expectMostRecentItem()
+            assertThat(afterCatReorder.categories.first().id).isEqualTo(createdCat.id)
+
+            viewModel.onAction(WalletAction.DeleteCategory(createdCat.id, createdCat.name))
+            val afterCatDelete = expectMostRecentItem()
+            assertThat(afterCatDelete.categories).hasSize(initialCatCount)
+
+            viewModel.onAction(WalletAction.ChangeCashFlowPeriod(CashFlowPeriod.THIS_WEEK))
+            viewModel.onAction(WalletAction.ChangeBalanceTrendPeriod(BalanceTrendPeriod.THIS_WEEK))
+            val afterPeriods = expectMostRecentItem()
+            assertThat(afterPeriods.dashboard!!.cashFlowPeriod).isEqualTo(CashFlowPeriod.THIS_WEEK)
+            assertThat(afterPeriods.dashboard!!.balanceTrendPeriod).isEqualTo(BalanceTrendPeriod.THIS_WEEK)
+
+            val notifIds = afterPeriods.allNotifications.map { it.id }
+            if (notifIds.isNotEmpty()) {
+                viewModel.onAction(WalletAction.DeleteNotifications(notifIds))
+                val afterNotifDelete = expectMostRecentItem()
+                assertThat(afterNotifDelete.allNotifications).hasSize(0)
+            }
+
+            val txIds = afterPeriods.allTransactions.take(2).map { it.id }
+            viewModel.onAction(WalletAction.DeleteTransactions(txIds))
+            val afterBulkTxDelete = expectMostRecentItem()
+            assertThat(afterBulkTxDelete.allTransactions).hasSize(1)
 
             cancelAndIgnoreRemainingEvents()
         }
@@ -233,14 +272,28 @@ private class InMemoryViewModelTestLedgerRepo : WalletLedgerRepository {
     override suspend fun upsertSubAccountSuggestion(suggestion: DiscoveredSubAccountSuggestion) {
         suggestions.update { it.filterNot { x -> x.id == suggestion.id } + suggestion }
     }
+    override suspend fun upsertCategory(category: Category) {
+        categories.update { it.filterNot { x -> x.id == category.id } + category }
+    }
+    override suspend fun deleteCategory(categoryId: String) {
+        categories.update { it.filterNot { x -> x.id == categoryId } }
+    }
     override suspend fun upsertTransaction(transaction: LedgerTransaction) {
         transactions.update { it.filterNot { x -> x.id == transaction.id } + transaction }
     }
     override suspend fun deleteTransaction(transactionId: String) {
         transactions.update { it.filterNot { x -> x.id == transactionId } }
     }
+    override suspend fun deleteTransactions(transactionIds: List<String>) {
+        val toRemove = transactionIds.toSet()
+        transactions.update { it.filterNot { x -> x.id in toRemove } }
+    }
     override suspend fun upsertNotification(record: NotificationRecord) {
         notifications.update { it.filterNot { x -> x.id == record.id } + record }
+    }
+    override suspend fun deleteNotifications(notificationIds: List<String>) {
+        val toRemove = notificationIds.toSet()
+        notifications.update { it.filterNot { x -> x.id in toRemove } }
     }
     override suspend fun upsertMonitoredApp(config: MonitoredAppConfig) {
         apps.update { it.filterNot { x -> x.packageName == config.packageName } + config }
@@ -272,7 +325,10 @@ private class InMemoryViewModelTestSettingsRepo : SettingsRepository {
     private val thm = MutableStateFlow(AppThemePreference.SYSTEM)
     private val widgets = MutableStateFlow(DashboardWidgetId.DEFAULT_ORDER)
     private val evoConfig = MutableStateFlow(EvolutionChartConfig())
+    private val trendPeriod = MutableStateFlow(BalanceTrendPeriod.LAST_7_DAYS)
+    private val cashFlow = MutableStateFlow(CashFlowPeriod.THIS_MONTH)
     private val groupOrder = MutableStateFlow<List<String>>(emptyList())
+    private val catOrder = MutableStateFlow<List<String>>(emptyList())
     private val gwLinked = MutableStateFlow<String?>(null)
     override fun observeBaseCurrency() = cur
     override fun observeOfflineFxOnly() = off
@@ -280,7 +336,10 @@ private class InMemoryViewModelTestSettingsRepo : SettingsRepository {
     override fun observeAllowAllFinancialNotificationsInSimulator() = MutableStateFlow(true)
     override fun observeDashboardWidgetOrder() = widgets
     override fun observeEvolutionChartConfig() = evoConfig
+    override fun observeBalanceTrendPeriod() = trendPeriod
+    override fun observeCashFlowPeriod() = cashFlow
     override fun observeAccountGroupOrder() = groupOrder
+    override fun observeCategoryOrder() = catOrder
     override fun observeGoogleWalletLinkedAccountId() = gwLinked
     override suspend fun getBaseCurrency() = cur.value
     override suspend fun setBaseCurrency(currency: CurrencyCode) { cur.value = currency }
@@ -289,7 +348,10 @@ private class InMemoryViewModelTestSettingsRepo : SettingsRepository {
     override suspend fun setThemePreference(preference: AppThemePreference) { thm.value = preference }
     override suspend fun setDashboardWidgetOrder(order: List<DashboardWidgetId>) { widgets.value = order }
     override suspend fun setEvolutionChartConfig(config: EvolutionChartConfig) { evoConfig.value = config }
+    override suspend fun setBalanceTrendPeriod(period: BalanceTrendPeriod) { trendPeriod.value = period }
+    override suspend fun setCashFlowPeriod(period: CashFlowPeriod) { cashFlow.value = period }
     override suspend fun setAccountGroupOrder(orderedGroupKeys: List<String>) { groupOrder.value = orderedGroupKeys }
+    override suspend fun setCategoryOrder(orderedCategoryIds: List<String>) { catOrder.value = orderedCategoryIds }
     override suspend fun getGoogleWalletLinkedAccountId(): String? = gwLinked.value
     override suspend fun setGoogleWalletLinkedAccountId(accountId: String?) { gwLinked.value = accountId }
     override suspend fun hasCompletedInitialSeed() = true

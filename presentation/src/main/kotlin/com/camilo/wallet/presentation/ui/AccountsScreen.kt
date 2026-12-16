@@ -1,6 +1,14 @@
 package com.camilo.wallet.presentation.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
@@ -50,26 +58,21 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -165,6 +168,8 @@ fun AccountsScreen(
     state: WalletUiState,
     contentPadding: PaddingValues,
     focusedGroupKey: String? = null,
+    openAddBankDirectly: Boolean = false,
+    onConsumeOpenAddBank: () -> Unit = {},
     onSelectFocusedGroup: (String?) -> Unit = {},
     onEditTransaction: (com.camilo.wallet.domain.model.LedgerTransaction) -> Unit = {},
     onAction: (WalletAction) -> Unit
@@ -172,6 +177,13 @@ fun AccountsScreen(
     val summary = state.dashboard ?: return
 
     var showNewBankDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(openAddBankDirectly) {
+        if (openAddBankDirectly) {
+            showNewBankDialog = true
+            onConsumeOpenAddBank()
+        }
+    }
     var editInstitutionTarget by remember { mutableStateOf<FinancialInstitution?>(null) }
     var addSubAccountTarget by remember { mutableStateOf<Pair<String?, String?>?>(null) }
     var editAccountTarget by remember { mutableStateOf<Account?>(null) }
@@ -186,13 +198,35 @@ fun AccountsScreen(
     val categoriesById = remember(state.categories) { state.categories.associateBy { it.id } }
     val linkableApps = rememberLinkableAppOptions(state)
 
-    val focusedGroup = remember(focusedGroupKey, summary.institutionGroups) {
-        focusedGroupKey?.let { key ->
-            summary.institutionGroups.firstOrNull { it.groupKey == key }
+    AnimatedContent(
+        targetState = focusedGroupKey,
+        transitionSpec = {
+            val enteringDetail = targetState != null
+            if (enteringDetail) {
+                (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 5 } +
+                    fadeIn(tween(220)))
+                    .togetherWith(
+                        slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -it / 8 } +
+                            fadeOut(tween(150))
+                    )
+            } else {
+                (slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 8 } +
+                    fadeIn(tween(200)))
+                    .togetherWith(
+                        slideOutHorizontally(tween(200, easing = FastOutSlowInEasing)) { it / 5 } +
+                            fadeOut(tween(160))
+                    )
+            }
+        },
+        label = "accounts_detail_transition"
+    ) { activeGroupKey ->
+        val focusedGroup = remember(activeGroupKey, summary.institutionGroups) {
+            activeGroupKey?.let { key ->
+                summary.institutionGroups.firstOrNull { it.groupKey == key }
+            }
         }
-    }
 
-    if (focusedGroup != null) {
+        if (focusedGroup != null) {
         val groupAccountIds = remember(focusedGroup) {
             buildSet {
                 focusedGroup.globalAccount?.account?.id?.let { add(it) }
@@ -203,10 +237,6 @@ fun AccountsScreen(
             state.allTransactions
                 .filter { it.accountId in groupAccountIds || it.destinationAccountId in groupAccountIds }
                 .sortedByDescending { it.timestampEpochMillis }
-        }
-        val groupSuggestions = remember(summary.pendingSubAccountSuggestions, focusedGroup) {
-            val instId = focusedGroup.institution?.id ?: return@remember emptyList()
-            summary.pendingSubAccountSuggestions.filter { it.institutionId == instId }
         }
 
         LazyColumn(
@@ -263,7 +293,8 @@ fun AccountsScreen(
                                 maxLines = 1,
                                 modifier = Modifier.basicMarquee(
                                     iterations = Int.MAX_VALUE,
-                                    initialDelayMillis = 1200
+                                    initialDelayMillis = 3500,
+                                    repeatDelayMillis = 3500
                                 )
                             )
                             if (linkedAppText != null) {
@@ -274,7 +305,8 @@ fun AccountsScreen(
                                     maxLines = 1,
                                     modifier = Modifier.basicMarquee(
                                         iterations = Int.MAX_VALUE,
-                                        initialDelayMillis = 1500
+                                        initialDelayMillis = 3500,
+                                        repeatDelayMillis = 3500
                                     )
                                 )
                             }
@@ -304,46 +336,6 @@ fun AccountsScreen(
                                     tint = MaterialTheme.colorScheme.error,
                                     modifier = Modifier.size(18.dp)
                                 )
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (groupSuggestions.isNotEmpty()) {
-                items(
-                    items = groupSuggestions,
-                    key = { "focused_sug_${it.id}" }
-                ) { suggestion ->
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.tertiaryContainer
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Text(
-                                text = "Nueva tarjeta/subcuenta detectada *${suggestion.extractedDigits}",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "${suggestion.inferredType.displayNameEs} (${suggestion.inferredCurrency.name})",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = { acceptSuggestionTarget = suggestion }) {
-                                    Text("Crear y Nombrar")
-                                }
-                                OutlinedButton(
-                                    onClick = { onAction(WalletAction.KeepSuggestionInGlobal(suggestion.id)) }
-                                ) {
-                                    Text("Mantener Global")
-                                }
                             }
                         }
                     }
@@ -390,7 +382,12 @@ fun AccountsScreen(
 
             if (groupTransactions.isEmpty()) {
                 item(key = "focused_tx_empty") {
-                    Card(modifier = Modifier.fillMaxWidth()) {
+                    Card(
+                        shape = WalletCardShape,
+                        colors = walletCardColors(),
+                        border = walletCardBorder(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Text(
                             text = "Aún no hay movimientos registrados en ${focusedGroup.groupTitle}.",
                             style = MaterialTheme.typography.bodyMedium,
@@ -434,25 +431,34 @@ fun AccountsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Bancos, Cuentas y Tarjetas",
+                        text = "Cuentas",
                         style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(1f)
+                        fontWeight = FontWeight.Bold
                     )
-                    Spacer(Modifier.width(8.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilledTonalButton(onClick = { showNewBankDialog = true }) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Banco")
-                        }
-                        OutlinedButton(onClick = {
-                            createAutoContribForAccountId = null
-                            showCreateAutoContribDialog = true
-                        }) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                createAutoContribForAccountId = null
+                                showCreateAutoContribDialog = true
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
                             Icon(Icons.Default.Autorenew, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Aporte")
+                        }
+                        FilledTonalButton(
+                            onClick = { showNewBankDialog = true },
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Banco")
                         }
                     }
                 }
@@ -479,64 +485,7 @@ fun AccountsScreen(
                 }
             }
 
-            // 1. Newly Discovered Sub-Accounts / Cards from Notifications
-            if (summary.pendingSubAccountSuggestions.isNotEmpty()) {
-                item(key = "suggestions_title") {
-                    Text(
-                        text = "Subcuentas / Tarjetas Detectadas en Mensajes",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                items(
-                    items = summary.pendingSubAccountSuggestions,
-                    key = { it.id }
-                ) { suggestion ->
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.tertiaryContainer
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    Icons.Default.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onTertiaryContainer
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = "${suggestion.institutionName} • Terminada en *${suggestion.extractedDigits}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer
-                                )
-                            }
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "Detectada como ${suggestion.inferredType.displayNameEs} (${suggestion.inferredCurrency.name}). Ejemplo: \"${suggestion.sampleNotificationText}\"",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = { acceptSuggestionTarget = suggestion }) {
-                                    Text("Crear y Nombrar")
-                                }
-                                OutlinedButton(
-                                    onClick = { onAction(WalletAction.KeepSuggestionInGlobal(suggestion.id)) }
-                                ) {
-                                    Text("Mantener Global")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 2. Unified Compact Reorderable Account Groups (Banks + Efectivo + Otros!)
+            // 1. Unified Compact Reorderable Account Groups (Banks + Efectivo + Otros!)
             if (summary.institutionGroups.isNotEmpty()) {
                 item(key = "reorderable_all_account_groups") {
                     ReorderableColumn(
@@ -562,6 +511,7 @@ fun AccountsScreen(
                 }
             }
         }
+    }
     }
 
     // Dialog 1: Create New Bank / Institution (Dropdown for Known Banks + Linked Notification App!)
@@ -768,21 +718,20 @@ private fun CompactAccountGroupCard(
     val financeColors = LocalFinanceColors.current
     val isDebt = group.totalInBaseCurrency.isNegative
 
-    ElevatedCard(
+    Card(
         modifier = Modifier
             .fillMaxWidth()
             .then(
-                if (isDragging) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp))
+                if (isDragging) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, WalletCardShape)
                 else Modifier
             )
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
+        shape = WalletCardShape,
+        border = if (isDragging) null else walletCardBorder(),
         colors = if (isDragging) {
-            CardDefaults.elevatedCardColors(
-                containerColor = MaterialTheme.colorScheme.secondaryContainer
-            )
+            walletCardColors(MaterialTheme.colorScheme.secondaryContainer)
         } else {
-            CardDefaults.elevatedCardColors()
+            walletCardColors()
         }
     ) {
         Row(
@@ -829,7 +778,8 @@ private fun CompactAccountGroupCard(
                         .weight(1f)
                         .basicMarquee(
                             iterations = Int.MAX_VALUE,
-                            initialDelayMillis = 1200
+                            initialDelayMillis = 3500,
+                                    repeatDelayMillis = 3500
                         )
                 )
             }
@@ -894,19 +844,19 @@ private fun InstitutionGroupCard(
     val globalAcct = group.globalAccount
     val brandColor = Color(group.accentColorHex)
 
-    ElevatedCard(
+    Card(
         modifier = Modifier
             .fillMaxWidth()
             .then(
-                if (isDragging) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp))
+                if (isDragging) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, WalletCardShape)
                 else Modifier
             ),
+        shape = WalletCardShape,
+        border = if (isDragging) null else walletCardBorder(),
         colors = if (isDragging) {
-            CardDefaults.elevatedCardColors(
-                containerColor = MaterialTheme.colorScheme.secondaryContainer
-            )
+            walletCardColors(MaterialTheme.colorScheme.secondaryContainer)
         } else {
-            CardDefaults.elevatedCardColors()
+            walletCardColors()
         }
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -958,7 +908,8 @@ private fun InstitutionGroupCard(
                                 maxLines = 1,
                                 modifier = Modifier.basicMarquee(
                                     iterations = Int.MAX_VALUE,
-                                    initialDelayMillis = 1200
+                                    initialDelayMillis = 3500,
+                                    repeatDelayMillis = 3500
                                 )
                             )
                             if (linkedAppLabel != null) {
@@ -969,7 +920,8 @@ private fun InstitutionGroupCard(
                                     maxLines = 1,
                                     modifier = Modifier.basicMarquee(
                                         iterations = Int.MAX_VALUE,
-                                        initialDelayMillis = 1500
+                                        initialDelayMillis = 3500,
+                                        repeatDelayMillis = 3500
                                     )
                                 )
                             }
@@ -1090,7 +1042,7 @@ private fun InstitutionGroupCard(
                         else
                             "+ Agregar cuenta independiente / otra moneda",
                         maxLines = 1,
-                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1400)
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 3500, repeatDelayMillis = 3500)
                     )
                 }
             }
@@ -1128,7 +1080,8 @@ private fun AccountOverviewRow(
                         .weight(1f, fill = false)
                         .basicMarquee(
                             iterations = Int.MAX_VALUE,
-                            initialDelayMillis = 1200
+                            initialDelayMillis = 3500,
+                                    repeatDelayMillis = 3500
                         )
                 )
                 IconButton(onClick = onEdit, modifier = Modifier.size(26.dp)) {
@@ -1169,7 +1122,7 @@ private fun AccountOverviewRow(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
-                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1400)
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 3500, repeatDelayMillis = 3500)
             )
         }
 
@@ -1329,49 +1282,34 @@ private fun LinkedAppDropdownSelector(
                 label = { Text(if (onlyFinancial) "Financieras" else "Todas") }
             )
         }
-        ExposedDropdownMenuBox(
+        SheetDropdownField(
+            label = "Aplicación a la que hace referencia",
+            valueText = currentLabel,
             expanded = expanded,
-            onExpandedChange = { expanded = !expanded },
-            modifier = Modifier.fillMaxWidth()
+            onExpandedChange = { expanded = it }
         ) {
-            OutlinedTextField(
-                value = currentLabel,
-                onValueChange = {},
-                readOnly = true,
-                singleLine = true,
-                label = { Text("Aplicación a la que hace referencia") },
-                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-                modifier = Modifier
-                    .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
-                    .fillMaxWidth()
+            DropdownMenuItem(
+                text = { Text("Ninguna (solo SMS / manual)") },
+                onClick = {
+                    onPackagesChanged(emptyList())
+                    expanded = false
+                }
             )
-            ExposedDropdownMenu(
-                expanded = expanded,
-                onDismissRequest = { expanded = false }
-            ) {
+            filteredApps.forEach { app ->
                 DropdownMenuItem(
-                    text = { Text("Ninguna (solo SMS / manual)") },
+                    leadingIcon = {
+                        AppIconAvatar(
+                            packageName = app.packageName,
+                            displayName = app.displayName,
+                            size = 26.dp
+                        )
+                    },
+                    text = { Text(app.displayName) },
                     onClick = {
-                        onPackagesChanged(emptyList())
+                        onPackagesChanged(listOf(app.packageName))
                         expanded = false
                     }
                 )
-                filteredApps.forEach { app ->
-                    DropdownMenuItem(
-                        leadingIcon = {
-                            AppIconAvatar(
-                                packageName = app.packageName,
-                                displayName = app.displayName,
-                                size = 26.dp
-                            )
-                        },
-                        text = { Text(app.displayName) },
-                        onClick = {
-                            onPackagesChanged(listOf(app.packageName))
-                            expanded = false
-                        }
-                    )
-                }
             }
         }
     }
@@ -1386,7 +1324,6 @@ private fun CreateBankDialog(
     onDismiss: () -> Unit,
     onConfirm: (String, String, CurrencyCode, InstitutionRoutingMode, Long, Long, String?, List<String>, List<String>) -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val existingKeys = remember(existingInstitutions) {
         existingInstitutions.map { it.institutionKey.lowercase() }.toSet()
     }
@@ -1411,21 +1348,15 @@ private fun CreateBankDialog(
 
     val accentColor = Color(colorHex)
 
-    ModalBottomSheet(
+    WalletModalSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Column {
+        headerContent = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 8.dp)
+            ) {
                 Text(
                     text = "Nuevo Banco o Entidad",
                     style = MaterialTheme.typography.titleLarge,
@@ -1437,71 +1368,62 @@ private fun CreateBankDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+        }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
 
-            // 1. Known Bank Preset Dropdown
+            // 1. Known Bank Preset Dropdown (safe for ModalBottomSheet)
             if (availablePresets.isNotEmpty()) {
-                ExposedDropdownMenuBox(
+                SheetDropdownField(
+                    label = "Banco conocido (autocompletar)",
+                    valueText = selectedPresetLabel,
                     expanded = presetDropdownExpanded,
-                    onExpandedChange = { presetDropdownExpanded = !presetDropdownExpanded },
-                    modifier = Modifier.fillMaxWidth()
+                    onExpandedChange = { presetDropdownExpanded = it },
+                    leadingContent = {
+                        Box(
+                            modifier = Modifier
+                                .size(11.dp)
+                                .clip(CircleShape)
+                                .background(accentColor)
+                        )
+                    }
                 ) {
-                    OutlinedTextField(
-                        value = selectedPresetLabel,
-                        onValueChange = {},
-                        readOnly = true,
-                        singleLine = true,
-                        label = { Text("Banco conocido (autocompletar)") },
-                        leadingIcon = {
-                            Box(
-                                modifier = Modifier
-                                    .size(11.dp)
-                                    .clip(CircleShape)
-                                    .background(accentColor)
-                            )
-                        },
-                        trailingIcon = {
-                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = presetDropdownExpanded)
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
-                            .fillMaxWidth()
+                    DropdownMenuItem(
+                        text = { Text("Personalizado (escribir nombre)") },
+                        onClick = {
+                            selectedPresetLabel = "Personalizado (escribir nombre)"
+                            presetKey = null
+                            presetDropdownExpanded = false
+                        }
                     )
-                    ExposedDropdownMenu(
-                        expanded = presetDropdownExpanded,
-                        onDismissRequest = { presetDropdownExpanded = false }
-                    ) {
+                    availablePresets.forEach { preset ->
                         DropdownMenuItem(
-                            text = { Text("Personalizado (escribir nombre)") },
+                            text = { Text(preset.name) },
+                            leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(preset.colorHex))
+                                )
+                            },
                             onClick = {
-                                selectedPresetLabel = "Personalizado (escribir nombre)"
-                                presetKey = null
+                                selectedPresetLabel = preset.name
+                                name = preset.name
+                                countryCode = preset.countryCode
+                                colorHex = preset.colorHex
+                                presetKey = preset.institutionKey
+                                selectedPackages = preset.linkedPackageNames
+                                smsSendersText = preset.smsSenders.joinToString(", ")
                                 presetDropdownExpanded = false
                             }
                         )
-                        availablePresets.forEach { preset ->
-                            DropdownMenuItem(
-                                text = { Text(preset.name) },
-                                leadingIcon = {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(10.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(preset.colorHex))
-                                    )
-                                },
-                                onClick = {
-                                    selectedPresetLabel = preset.name
-                                    name = preset.name
-                                    countryCode = preset.countryCode
-                                    colorHex = preset.colorHex
-                                    presetKey = preset.institutionKey
-                                    selectedPackages = preset.linkedPackageNames
-                                    smsSendersText = preset.smsSenders.joinToString(", ")
-                                    presetDropdownExpanded = false
-                                }
-                            )
-                        }
                     }
                 }
             }
@@ -1714,7 +1636,6 @@ private fun EditInstitutionDialog(
     onDismiss: () -> Unit,
     onConfirm: (String, Long, List<String>, List<String>, InstitutionRoutingMode) -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var name by remember(institution.id) { mutableStateOf(institution.name) }
     var colorHex by remember(institution.id) { mutableStateOf(institution.colorHex) }
     var selectedPackages by remember(institution.id) { mutableStateOf(institution.linkedPackageNames) }
@@ -1724,25 +1645,27 @@ private fun EditInstitutionDialog(
     var routingMode by remember(institution.id) { mutableStateOf(institution.routingMode) }
     var showAdvancedSms by remember(institution.id) { mutableStateOf(false) }
 
-    ModalBottomSheet(
+    WalletModalSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        headerContent = {
+            Text(
+                text = "Editar Banco y Notificaciones",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 8.dp)
+            )
+        }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .imePadding()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
+                .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text(
-                text = "Editar Banco y Notificaciones",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
-            )
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
@@ -1803,7 +1726,7 @@ private fun EditInstitutionDialog(
                                         maxLines = 1,
                                         modifier = Modifier.basicMarquee(
                                             iterations = Int.MAX_VALUE,
-                                            initialDelayMillis = 1400
+                                            initialDelayMillis = 3500, repeatDelayMillis = 3500
                                         )
                                     )
                                 }
@@ -1992,7 +1915,7 @@ private fun CreateSubAccountDialog(
 }
 
 @Composable
-private fun AcceptDiscoveredSubAccountDialog(
+fun AcceptDiscoveredSubAccountDialog(
     suggestion: DiscoveredSubAccountSuggestion,
     onDismiss: () -> Unit,
     onConfirm: (String, AccountType, CurrencyCode, Boolean) -> Unit

@@ -237,7 +237,13 @@ interface WalletDao {
     suspend fun getCategories(): List<CategoryEntity>
 
     @Upsert
+    suspend fun upsertCategory(entity: CategoryEntity)
+
+    @Upsert
     suspend fun upsertCategories(entities: List<CategoryEntity>)
+
+    @Query("DELETE FROM categories WHERE id = :id")
+    suspend fun deleteCategory(id: String)
 
     @Query("SELECT * FROM transactions ORDER BY timestampEpochMillis DESC")
     fun observeTransactions(): Flow<List<TransactionEntity>>
@@ -254,6 +260,9 @@ interface WalletDao {
     @Query("DELETE FROM transactions WHERE id = :id")
     suspend fun deleteTransaction(id: String)
 
+    @Query("DELETE FROM transactions WHERE id IN (:ids)")
+    suspend fun deleteTransactions(ids: List<String>)
+
     @Query("SELECT * FROM notifications ORDER BY postedAtEpochMillis DESC")
     fun observeNotifications(): Flow<List<NotificationRecordEntity>>
 
@@ -268,6 +277,9 @@ interface WalletDao {
 
     @Upsert
     suspend fun upsertNotifications(entities: List<NotificationRecordEntity>)
+
+    @Query("DELETE FROM notifications WHERE id IN (:ids)")
+    suspend fun deleteNotifications(ids: List<String>)
 
     @Query("SELECT * FROM monitored_apps ORDER BY displayName COLLATE NOCASE ASC")
     fun observeMonitoredApps(): Flow<List<MonitoredAppEntity>>

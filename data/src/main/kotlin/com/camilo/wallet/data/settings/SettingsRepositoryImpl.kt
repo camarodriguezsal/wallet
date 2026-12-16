@@ -8,6 +8,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.camilo.wallet.core.money.CurrencyCode
+import com.camilo.wallet.domain.model.BalanceTrendPeriod
+import com.camilo.wallet.domain.model.CashFlowPeriod
 import com.camilo.wallet.domain.model.DashboardWidgetId
 import com.camilo.wallet.domain.model.EvolutionChartConfig
 import com.camilo.wallet.domain.repository.AppThemePreference
@@ -31,7 +33,10 @@ class SettingsRepositoryImpl(
     private val keyHasSeeded = booleanPreferencesKey("has_completed_initial_seed")
     private val keyWidgetOrder = stringPreferencesKey("dashboard_widget_order")
     private val keyEvolutionConfig = stringPreferencesKey("evolution_chart_config")
+    private val keyBalanceTrendPeriod = stringPreferencesKey("balance_trend_period")
+    private val keyCashFlowPeriod = stringPreferencesKey("cash_flow_period")
     private val keyAccountGroupOrder = stringPreferencesKey("account_group_order")
+    private val keyCategoryOrder = stringPreferencesKey("category_order")
     private val keyGoogleWalletLinkedAccountId = stringPreferencesKey("google_wallet_linked_account_id")
 
     override fun observeBaseCurrency(): Flow<CurrencyCode> {
@@ -84,9 +89,34 @@ class SettingsRepositoryImpl(
         }
     }
 
+    override fun observeBalanceTrendPeriod(): Flow<BalanceTrendPeriod> {
+        return context.walletDataStore.data.map { prefs ->
+            runCatching { BalanceTrendPeriod.valueOf(prefs[keyBalanceTrendPeriod].orEmpty()) }
+                .getOrDefault(BalanceTrendPeriod.LAST_7_DAYS)
+        }
+    }
+
+    override fun observeCashFlowPeriod(): Flow<CashFlowPeriod> {
+        return context.walletDataStore.data.map { prefs ->
+            runCatching { CashFlowPeriod.valueOf(prefs[keyCashFlowPeriod].orEmpty()) }
+                .getOrDefault(CashFlowPeriod.THIS_MONTH)
+        }
+    }
+
     override fun observeAccountGroupOrder(): Flow<List<String>> {
         return context.walletDataStore.data.map { prefs ->
             val raw = prefs[keyAccountGroupOrder]
+            if (raw.isNullOrBlank()) {
+                emptyList()
+            } else {
+                raw.split("|").map { it.trim() }.filter { it.isNotBlank() }.distinct()
+            }
+        }
+    }
+
+    override fun observeCategoryOrder(): Flow<List<String>> {
+        return context.walletDataStore.data.map { prefs ->
+            val raw = prefs[keyCategoryOrder]
             if (raw.isNullOrBlank()) {
                 emptyList()
             } else {
@@ -135,9 +165,27 @@ class SettingsRepositoryImpl(
         }
     }
 
+    override suspend fun setBalanceTrendPeriod(period: BalanceTrendPeriod) {
+        context.walletDataStore.edit { prefs ->
+            prefs[keyBalanceTrendPeriod] = period.name
+        }
+    }
+
+    override suspend fun setCashFlowPeriod(period: CashFlowPeriod) {
+        context.walletDataStore.edit { prefs ->
+            prefs[keyCashFlowPeriod] = period.name
+        }
+    }
+
     override suspend fun setAccountGroupOrder(orderedGroupKeys: List<String>) {
         context.walletDataStore.edit { prefs ->
             prefs[keyAccountGroupOrder] = orderedGroupKeys.distinct().joinToString("|")
+        }
+    }
+
+    override suspend fun setCategoryOrder(orderedCategoryIds: List<String>) {
+        context.walletDataStore.edit { prefs ->
+            prefs[keyCategoryOrder] = orderedCategoryIds.distinct().joinToString("|")
         }
     }
 

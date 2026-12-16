@@ -216,6 +216,7 @@ class RecordManualTransactionUseCase(
         merchantName: String,
         note: String = "",
         timestampEpochMillis: Long = System.currentTimeMillis(),
+        overrideTimestampEpochMillis: Long? = null,
         customRateToAccount: Double? = null
     ): LedgerTransaction? {
         val accounts = ledgerRepository.getAccountsSnapshot().associateBy { it.id }
@@ -224,9 +225,15 @@ class RecordManualTransactionUseCase(
             ledgerRepository.getTransactionsSnapshot().firstOrNull { it.id == id }
         }
 
-        val effectiveTimestamp = existingTx?.timestampEpochMillis ?: timestampEpochMillis
-        val dateIso = existingTx?.dateIso?.takeIf { it.isNotBlank() }
-            ?: ProcessIncomingNotificationUseCase.epochMillisToLocalDateIso(effectiveTimestamp)
+        val effectiveTimestamp = overrideTimestampEpochMillis
+            ?: existingTx?.timestampEpochMillis
+            ?: timestampEpochMillis
+        val dateIso = if (overrideTimestampEpochMillis != null) {
+            ProcessIncomingNotificationUseCase.epochMillisToLocalDateIso(overrideTimestampEpochMillis)
+        } else {
+            existingTx?.dateIso?.takeIf { it.isNotBlank() }
+                ?: ProcessIncomingNotificationUseCase.epochMillisToLocalDateIso(effectiveTimestamp)
+        }
 
         val rateToAccount = if (originalMoney.currency == account.currency) {
             1.0

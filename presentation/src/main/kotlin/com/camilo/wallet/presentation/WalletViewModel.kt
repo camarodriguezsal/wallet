@@ -9,7 +9,10 @@ import com.camilo.wallet.domain.model.AccountType
 import com.camilo.wallet.domain.model.AutoContributionFundingMode
 import com.camilo.wallet.domain.model.AutoContributionRule
 import com.camilo.wallet.domain.model.AutoContributionTriggerType
+import com.camilo.wallet.domain.model.BalanceTrendPeriod
+import com.camilo.wallet.domain.model.CashFlowPeriod
 import com.camilo.wallet.domain.model.Category
+import com.camilo.wallet.domain.model.CategoryType
 import com.camilo.wallet.domain.model.ContributionFrequency
 import com.camilo.wallet.domain.model.DashboardWidgetId
 import com.camilo.wallet.domain.model.EvolutionChartConfig
@@ -167,7 +170,8 @@ sealed interface WalletAction {
         val categoryId: String?,
         val merchantName: String,
         val note: String,
-        val customRateToAccount: Double?
+        val customRateToAccount: Double?,
+        val customTimestampEpochMillis: Long? = null
     ) : WalletAction
 
     data class UpdateTransaction(
@@ -179,10 +183,12 @@ sealed interface WalletAction {
         val categoryId: String?,
         val merchantName: String,
         val note: String,
-        val customRateToAccount: Double?
+        val customRateToAccount: Double?,
+        val customTimestampEpochMillis: Long? = null
     ) : WalletAction
 
     data class DeleteTransaction(val transactionId: String) : WalletAction
+    data class DeleteTransactions(val transactionIds: List<String>) : WalletAction
 
     data class ApproveDraftAsTransaction(
         val notificationId: String,
@@ -253,6 +259,16 @@ sealed interface WalletAction {
     data class ReorderAccounts(val orderedAccountIds: List<String>) : WalletAction
     data class ReorderDashboardWidgets(val orderedWidgets: List<DashboardWidgetId>) : WalletAction
     data class UpdateEvolutionConfig(val config: EvolutionChartConfig) : WalletAction
+    data class ChangeBalanceTrendPeriod(val period: BalanceTrendPeriod) : WalletAction
+    data class ChangeCashFlowPeriod(val period: CashFlowPeriod) : WalletAction
+    data class CreateCategory(
+        val name: String,
+        val type: CategoryType,
+        val colorHex: Long
+    ) : WalletAction
+    data class DeleteCategory(val categoryId: String, val name: String) : WalletAction
+    data class ReorderCategories(val orderedCategoryIds: List<String>) : WalletAction
+    data class DeleteNotifications(val notificationIds: List<String>) : WalletAction
     data class SetGoogleWalletLinkedAccount(val accountId: String?) : WalletAction
 }
 
@@ -280,7 +296,13 @@ class WalletViewModel(
         val previewFxRate: Double = 1.0
     )
 
-    private val transientState = MutableStateFlow(LocalTransientState())
+    private val transientState = MutableStateFlow(
+        LocalTransientState(
+            isNotificationAccessGranted = runCatching {
+                installedAppsProvider.isNotificationListenerEnabled()
+            }.getOrDefault(false)
+        )
+    )
     private val _effects = MutableSharedFlow<WalletUiEffect>()
     val effects: SharedFlow<WalletUiEffect> = _effects.asSharedFlow()
 
@@ -307,9 +329,10 @@ class WalletViewModel(
     private val dashboardPrefsFlow = combine(
         settingsRepository.observeDashboardWidgetOrder(),
         settingsRepository.observeEvolutionChartConfig(),
-        settingsRepository.observeGoogleWalletLinkedAccountId()
-    ) { widgetOrder, evoConfig, gwAccountId ->
-        DashboardPrefsBundle(widgetOrder, evoConfig, gwAccountId)
+        settingsRepository.observeGoogleWalletLinkedAccountId(),
+        settingsRepository.observeCategoryOrder()
+    ) { widgetOrder, evoConfig, gwAccountId, categoryOrder ->
+        DashboardPrefsBundle(widgetOrder, evoConfig, gwAccountId, categoryOrder)
     }
 
     val uiState: StateFlow<WalletUiState> = combine(
@@ -319,12 +342,20 @@ class WalletViewModel(
         dashboardPrefsFlow,
         transientState
     ) { ledger, config, autoRules, dashPrefs, transient ->
+        val sortedCategories = if (dashPrefs.categoryOrder.isEmpty()) {
+            ledger.categories
+        } else {
+            val indexById = dashPrefs.categoryOrder.withIndex().associate { it.value to it.index }
+            ledger.categories.sortedWith(
+                compareBy<Category> { indexById[it.id] ?: Int.MAX_VALUE }
+            )
+        }
         WalletUiState(
             isLoading = false,
             dashboard = ledger.dashboard,
             institutions = ledger.institutions,
             accounts = ledger.accounts.filter { !it.isArchived },
-            categories = ledger.categories,
+            categories = sortedCategories,
             allTransactions = ledger.transactions,
             allNotifications = config.notifications,
             monitoredApps = config.monitoredApps,
@@ -569,6 +600,7 @@ class WalletViewModel(
                     categoryId = action.categoryId,
                     merchantName = action.merchantName,
                     note = action.note,
+                    overrideTimestampEpochMillis = action.customTimestampEpochMillis,
                     customRateToAccount = action.customRateToAccount
                 )
                 if (tx != null) {
@@ -586,6 +618,7 @@ class WalletViewModel(
                     categoryId = action.categoryId,
                     merchantName = action.merchantName,
                     note = action.note,
+                    overrideTimestampEpochMillis = action.customTimestampEpochMillis,
                     customRateToAccount = action.customRateToAccount
                 )
                 if (tx != null) {
@@ -596,6 +629,14 @@ class WalletViewModel(
             is WalletAction.DeleteTransaction -> viewModelScope.launch {
                 ledgerRepository.deleteTransaction(action.transactionId)
                 _effects.emit(WalletUiEffect.ShowSnackbar("Movimiento eliminado"))
+            }
+
+            is WalletAction.DeleteTransactions -> viewModelScope.launch {
+                if (action.transactionIds.isEmpty()) return@launch
+                ledgerRepository.deleteTransactions(action.transactionIds)
+                val count = action.transactionIds.size
+                val msg = if (count == 1) "1 movimiento eliminado" else "$count movimientos eliminados"
+                _effects.emit(WalletUiEffect.ShowSnackbar(msg))
             }
 
             is WalletAction.ApproveDraftAsTransaction -> viewModelScope.launch {
@@ -609,7 +650,7 @@ class WalletViewModel(
                     merchantName = action.merchantName
                 )
                 if (tx != null) {
-                    _effects.emit(WalletUiEffect.ShowSnackbar("Confirmado y aprendido por el motor NLP"))
+                    _effects.emit(WalletUiEffect.ShowSnackbar("Confirmado y aprendido automáticamente"))
                 }
             }
 
@@ -803,6 +844,45 @@ class WalletViewModel(
                 settingsRepository.setEvolutionChartConfig(action.config)
             }
 
+            is WalletAction.ChangeBalanceTrendPeriod -> viewModelScope.launch {
+                settingsRepository.setBalanceTrendPeriod(action.period)
+            }
+
+            is WalletAction.ChangeCashFlowPeriod -> viewModelScope.launch {
+                settingsRepository.setCashFlowPeriod(action.period)
+            }
+
+            is WalletAction.CreateCategory -> viewModelScope.launch {
+                val trimmed = action.name.trim()
+                if (trimmed.isBlank()) return@launch
+                val newCat = Category(
+                    id = "cat_custom_${UUID.randomUUID().toString().take(8)}",
+                    name = trimmed,
+                    type = action.type,
+                    iconKey = if (action.type == CategoryType.INCOME) "payments" else "label",
+                    colorHex = action.colorHex
+                )
+                ledgerRepository.upsertCategory(newCat)
+                _effects.emit(WalletUiEffect.ShowSnackbar("Categoría '$trimmed' creada"))
+            }
+
+            is WalletAction.DeleteCategory -> viewModelScope.launch {
+                ledgerRepository.deleteCategory(action.categoryId)
+                _effects.emit(WalletUiEffect.ShowSnackbar("Categoría '${action.name}' eliminada"))
+            }
+
+            is WalletAction.ReorderCategories -> viewModelScope.launch {
+                settingsRepository.setCategoryOrder(action.orderedCategoryIds)
+            }
+
+            is WalletAction.DeleteNotifications -> viewModelScope.launch {
+                if (action.notificationIds.isEmpty()) return@launch
+                ledgerRepository.deleteNotifications(action.notificationIds)
+                val count = action.notificationIds.size
+                val msg = if (count == 1) "1 notificación eliminada" else "$count notificaciones eliminadas"
+                _effects.emit(WalletUiEffect.ShowSnackbar(msg))
+            }
+
             is WalletAction.SetGoogleWalletLinkedAccount -> viewModelScope.launch {
                 settingsRepository.setGoogleWalletLinkedAccountId(action.accountId)
                 val msg = if (action.accountId.isNullOrBlank()) {
@@ -841,7 +921,9 @@ class WalletViewModel(
     }
 
     private suspend fun refreshInstalledAppsAndListenerState() {
-        val granted = installedAppsProvider.isNotificationListenerEnabled()
+        val granted = runCatching { installedAppsProvider.isNotificationListenerEnabled() }.getOrDefault(false)
+        // Update permission immediately before querying installed apps so it never flashes false!
+        transientState.update { it.copy(isNotificationAccessGranted = granted) }
         val apps = runCatching { installedAppsProvider.getInstalledApps() }.getOrDefault(emptyList())
         transientState.update {
             it.copy(
@@ -876,6 +958,7 @@ class WalletViewModel(
     private data class DashboardPrefsBundle(
         val widgetOrder: List<DashboardWidgetId>,
         val evolutionConfig: EvolutionChartConfig,
-        val googleWalletLinkedAccountId: String?
+        val googleWalletLinkedAccountId: String?,
+        val categoryOrder: List<String>
     )
 }

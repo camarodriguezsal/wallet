@@ -39,21 +39,16 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -120,7 +115,12 @@ fun AutoContributionRuleCard(
     val targetCurrency = targetAccount?.currency ?: rule.fixedMoney.currency
     val goalMoney = rule.targetGoalMoney
 
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        shape = WalletCardShape,
+        colors = walletCardColors(),
+        border = walletCardBorder(),
+        modifier = Modifier.fillMaxWidth()
+    ) {
         Column(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -276,7 +276,6 @@ fun CreateAutoContributionDialog(
         return
     }
 
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val initialTarget = accounts.firstOrNull { it.id == preselectedTargetAccountId }
         ?: accounts.lastOrNull()
         ?: accounts.first()
@@ -398,21 +397,15 @@ fun CreateAutoContributionDialog(
         }
     }
 
-    ModalBottomSheet(
+    WalletModalSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Column {
+        headerContent = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 8.dp)
+            ) {
                 Text(
                     text = "Nuevo Aporte Automático",
                     style = MaterialTheme.typography.titleLarge,
@@ -424,6 +417,15 @@ fun CreateAutoContributionDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+        }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
 
             // STEP 1: Visual 2-card mode selector
             Text(
@@ -753,124 +755,88 @@ fun CreateAutoContributionDialog(
                 fontWeight = FontWeight.SemiBold
             )
 
-            // Destination Account Dropdown
-            ExposedDropdownMenuBox(
+            // Destination Account Dropdown (safe for ModalBottomSheet — no ExposedDropdownMenuBox!)
+            SheetDropdownField(
+                label = "Cuenta destino (donde se ahorra)",
+                valueText = "${targetAccount.name} (${targetAccount.currency.name})",
                 expanded = targetMenuOpen,
-                onExpandedChange = { targetMenuOpen = !targetMenuOpen },
-                modifier = Modifier.fillMaxWidth()
+                onExpandedChange = { targetMenuOpen = it },
+                leadingContent = {
+                    Box(
+                        modifier = Modifier
+                            .size(11.dp)
+                            .clip(CircleShape)
+                            .background(Color(targetAccount.colorHex))
+                    )
+                }
             ) {
-                OutlinedTextField(
-                    value = "${targetAccount.name} (${targetAccount.currency.name})",
-                    onValueChange = {},
-                    readOnly = true,
-                    singleLine = true,
-                    label = { Text("Cuenta destino (donde se ahorra)") },
-                    leadingIcon = {
-                        Box(
-                            modifier = Modifier
-                                .size(11.dp)
-                                .clip(CircleShape)
-                                .background(Color(targetAccount.colorHex))
-                        )
-                    },
-                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = targetMenuOpen) },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
-                        .fillMaxWidth()
-                )
-                ExposedDropdownMenu(
-                    expanded = targetMenuOpen,
-                    onDismissRequest = { targetMenuOpen = false }
-                ) {
-                    accounts.forEach { acct ->
-                        DropdownMenuItem(
-                            text = { Text("${acct.name} (${acct.currency.name})") },
-                            leadingIcon = {
-                                Box(
-                                    modifier = Modifier
-                                        .size(10.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(acct.colorHex))
-                                )
-                            },
-                            onClick = {
-                                targetAccount = acct
-                                if (sourceAccount?.id == acct.id) {
-                                    sourceAccount = accounts.firstOrNull { it.id != acct.id }
-                                }
-                                targetMenuOpen = false
+                accounts.forEach { acct ->
+                    DropdownMenuItem(
+                        text = { Text("${acct.name} (${acct.currency.name})") },
+                        leadingIcon = {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(acct.colorHex))
+                            )
+                        },
+                        onClick = {
+                            targetAccount = acct
+                            if (sourceAccount?.id == acct.id) {
+                                sourceAccount = accounts.firstOrNull { it.id != acct.id }
                             }
-                        )
-                    }
+                            targetMenuOpen = false
+                        }
+                    )
                 }
             }
 
             // Unified Source Dropdown (Any own account OR "Dinero nuevo / Ingreso directo")
-            ExposedDropdownMenuBox(
+            val sourceLabel = sourceAccount?.let { "${it.name} (${it.currency.name})" }
+                ?: "Dinero nuevo (Ingreso directo)"
+            SheetDropdownField(
+                label = if (triggerType == AutoContributionTriggerType.ON_INCOME_RECEIVED)
+                    "Cuenta origen / donde llega el ingreso"
+                else
+                    "¿De dónde sale el dinero?",
+                valueText = sourceLabel,
                 expanded = sourceMenuOpen,
-                onExpandedChange = { sourceMenuOpen = !sourceMenuOpen },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                val sourceLabel = sourceAccount?.let { "${it.name} (${it.currency.name})" }
-                    ?: "Dinero nuevo (Ingreso directo)"
-                OutlinedTextField(
-                    value = sourceLabel,
-                    onValueChange = {},
-                    readOnly = true,
-                    singleLine = true,
-                    label = {
-                        Text(
-                            if (triggerType == AutoContributionTriggerType.ON_INCOME_RECEIVED)
-                                "Cuenta origen / donde llega el ingreso"
-                            else
-                                "¿De dónde sale el dinero?"
+                onExpandedChange = { sourceMenuOpen = it },
+                leadingContent = sourceAccount?.let { src ->
+                    {
+                        Box(
+                            modifier = Modifier
+                                .size(11.dp)
+                                .clip(CircleShape)
+                                .background(Color(src.colorHex))
                         )
-                    },
-                    leadingIcon = sourceAccount?.let { src ->
-                        {
+                    }
+                }
+            ) {
+                DropdownMenuItem(
+                    text = { Text("Dinero nuevo (Ingreso directo / Nómina)") },
+                    onClick = {
+                        sourceAccount = null
+                        sourceMenuOpen = false
+                    }
+                )
+                accounts.filter { it.id != targetAccount.id }.forEach { acct ->
+                    DropdownMenuItem(
+                        text = { Text("${acct.name} (${acct.currency.name})") },
+                        leadingIcon = {
                             Box(
                                 modifier = Modifier
-                                    .size(11.dp)
+                                    .size(10.dp)
                                     .clip(CircleShape)
-                                    .background(Color(src.colorHex))
+                                    .background(Color(acct.colorHex))
                             )
-                        }
-                    },
-                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = sourceMenuOpen) },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
-                        .fillMaxWidth()
-                )
-                ExposedDropdownMenu(
-                    expanded = sourceMenuOpen,
-                    onDismissRequest = { sourceMenuOpen = false }
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("Dinero nuevo (Ingreso directo / Nómina)") },
+                        },
                         onClick = {
-                            sourceAccount = null
+                            sourceAccount = acct
                             sourceMenuOpen = false
                         }
                     )
-                    accounts.filter { it.id != targetAccount.id }.forEach { acct ->
-                        DropdownMenuItem(
-                            text = { Text("${acct.name} (${acct.currency.name})") },
-                            leadingIcon = {
-                                Box(
-                                    modifier = Modifier
-                                        .size(10.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(acct.colorHex))
-                                )
-                            },
-                            onClick = {
-                                sourceAccount = acct
-                                sourceMenuOpen = false
-                            }
-                        )
-                    }
                 }
             }
 

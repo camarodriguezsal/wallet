@@ -4,8 +4,29 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -23,15 +44,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,8 +73,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.camilo.wallet.core.money.CurrencyCode
 import com.camilo.wallet.core.money.Money
@@ -63,8 +91,8 @@ import com.camilo.wallet.presentation.WalletUiState
 
 private enum class NlpSectionTab(val label: String) {
     REVIEW_INBOX("Revisión"),
-    SIMULATOR("Simulador NLP"),
-    NOTIFICATION_BANK("Banco Local")
+    SIMULATOR("Probar"),
+    NOTIFICATION_BANK("Registro")
 }
 
 private data class SimulatorPreset(
@@ -141,7 +169,7 @@ private val BUILT_IN_PRESETS = listOf(
     )
 )
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun InboxAndNlpScreen(
     state: WalletUiState,
@@ -149,8 +177,16 @@ fun InboxAndNlpScreen(
     onAction: (WalletAction) -> Unit,
     onBack: (() -> Unit)? = null
 ) {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     var activeTab by rememberSaveable { mutableStateOf(NlpSectionTab.REVIEW_INBOX) }
+    var selectedNotificationIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val pendingList = state.dashboard?.pendingReviewNotifications.orEmpty()
+    val isSelectionMode = activeTab == NlpSectionTab.NOTIFICATION_BANK && selectedNotificationIds.isNotEmpty()
+
+    BackHandler(enabled = isSelectionMode) {
+        selectedNotificationIds = emptySet()
+    }
 
     var simPkg by rememberSaveable { mutableStateOf("com.todo1.mobile") }
     var simAppName by rememberSaveable { mutableStateOf("Bancolombia") }
@@ -159,55 +195,124 @@ fun InboxAndNlpScreen(
         mutableStateOf("Bancolombia le informa Compra por $45.900,00 en EXITO POBLADO T.Cred *1234")
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = 16.dp,
-            end = 16.dp,
-            top = contentPadding.calculateTopPadding() + 8.dp,
-            bottom = contentPadding.calculateBottomPadding() + 88.dp
-        ),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(top = contentPadding.calculateTopPadding() + 4.dp)
     ) {
-        item(key = "nlp_header") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (onBack != null) {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver a Ajustes")
-                        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (onBack != null) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver a Ajustes")
                     }
-                    Text(
-                        text = if (onBack != null) "NLP" else "Motor NLP Local y Bandeja",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold
-                    )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Lectura automática",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            // Uniform 3-column segmented pill selector — never wraps or squeezes tabs!
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     NlpSectionTab.entries.forEach { tab ->
+                        val selected = activeTab == tab
                         val label = if (tab == NlpSectionTab.REVIEW_INBOX && pendingList.isNotEmpty()) {
                             "${tab.label} (${pendingList.size})"
                         } else {
                             tab.label
                         }
-                        FilterChip(
-                            selected = activeTab == tab,
-                            onClick = { activeTab = tab },
-                            label = { Text(label) }
-                        )
+                        Surface(
+                            color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+                            shadowElevation = if (selected) 2.dp else 0.dp,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable {
+                                    activeTab = tab
+                                    if (tab != NlpSectionTab.NOTIFICATION_BANK) {
+                                        selectedNotificationIds = emptySet()
+                                    }
+                                }
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
 
-        when (activeTab) {
+        Spacer(Modifier.height(10.dp))
+
+        AnimatedContent(
+            targetState = activeTab,
+            transitionSpec = {
+                val forward = targetState.ordinal > initialState.ordinal
+                (slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { if (forward) it / 6 else -it / 6 } +
+                    fadeIn(tween(200)))
+                    .togetherWith(
+                        slideOutHorizontally(tween(160, easing = FastOutSlowInEasing)) { if (forward) -it / 8 else it / 8 } +
+                            fadeOut(tween(140))
+                    )
+            },
+            label = "nlp_subtab_transition",
+            modifier = Modifier.weight(1f)
+        ) { currentTab ->
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 2.dp,
+                    bottom = contentPadding.calculateBottomPadding() + 88.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                when (currentTab) {
             NlpSectionTab.REVIEW_INBOX -> {
                 if (pendingList.isEmpty()) {
                     item(key = "inbox_empty") {
-                        Card(modifier = Modifier.fillMaxWidth()) {
+                        Card(
+                            shape = WalletCardShape,
+                            colors = walletCardColors(),
+                            border = walletCardBorder(),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Column(modifier = Modifier.padding(16.dp)) {
                                 Text(
                                     text = "Bandeja al día",
@@ -215,7 +320,7 @@ fun InboxAndNlpScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "No tienes notificaciones ambiguas pendientes. Ve a la pestaña 'Simulador NLP' para probar compras en USD, notificaciones dobles, reversos o subcuentas nuevas.",
+                                    text = "No tienes notificaciones ambiguas pendientes. Ve a la pestaña 'Probar mensaje' para simular compras en USD, notificaciones dobles, reversos o subcuentas nuevas.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -235,18 +340,23 @@ fun InboxAndNlpScreen(
 
             NlpSectionTab.SIMULATOR -> {
                 item(key = "simulator_card") {
-                    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                    Card(
+                        shape = WalletCardShape,
+                        colors = walletCardColors(),
+                        border = walletCardBorder(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = "Laboratorio / Simulador NLP en Vivo",
+                                text = "Probar lectura de mensajes",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Toca una plantilla real o pega un mensaje de tu banco para ver cómo el motor NLP extrae moneda, convierte tasas, detecta subcuentas (*9988), fusiona duplicados y empata reversos.",
+                                text = "Toca una plantilla real o pega un mensaje de tu banco para ver cómo Wallet extrae la moneda, convierte tasas, detecta tarjetas (*9988), fusiona duplicados y empata reversos.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -305,7 +415,7 @@ fun InboxAndNlpScreen(
                             ) {
                                 Icon(Icons.Default.PlayArrow, contentDescription = null)
                                 Spacer(Modifier.width(6.dp))
-                                Text("Procesar con Motor NLP On-Device")
+                                Text("Probar lectura del mensaje")
                             }
                         }
                     }
@@ -313,18 +423,172 @@ fun InboxAndNlpScreen(
             }
 
             NlpSectionTab.NOTIFICATION_BANK -> {
-                item(key = "bank_intro") {
-                    Text(
-                        text = "Tu banco local de notificaciones capturadas (${state.allNotifications.size} registros):",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                item(key = "bank_header_bar") {
+                    AnimatedContent(
+                        targetState = isSelectionMode,
+                        transitionSpec = {
+                            if (targetState) {
+                                (fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                                    slideInVertically(tween(200, easing = FastOutSlowInEasing)) { -it / 4 })
+                                    .togetherWith(fadeOut(tween(130)))
+                            } else {
+                                (fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+                                    slideInVertically(tween(180, easing = FastOutSlowInEasing)) { it / 4 })
+                                    .togetherWith(
+                                        fadeOut(tween(140)) +
+                                            slideOutVertically(tween(140)) { -it / 4 }
+                                    )
+                            }
+                        },
+                        label = "registro_selection_header"
+                    ) { selecting ->
+                        if (selecting) {
+                            val allSelected = selectedNotificationIds.size == state.allNotifications.size &&
+                                state.allNotifications.isNotEmpty()
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = { selectedNotificationIds = emptySet() },
+                                            modifier = Modifier.size(36.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Close,
+                                                contentDescription = "Cancelar selección",
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                        }
+                                        Text(
+                                            text = "${selectedNotificationIds.size} selec.",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = {
+                                                selectedNotificationIds = if (allSelected) {
+                                                    emptySet()
+                                                } else {
+                                                    state.allNotifications.map { it.id }.toSet()
+                                                }
+                                            },
+                                            modifier = Modifier.size(38.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.SelectAll,
+                                                contentDescription = if (allSelected) "Deseleccionar todas" else "Seleccionar todas",
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                val chosen = state.allNotifications.filter { it.id in selectedNotificationIds }
+                                                if (chosen.isNotEmpty()) {
+                                                    val combined = chosen.joinToString("\n\n") { n ->
+                                                        val text = if (n.title.isNotBlank()) "${n.title}: ${n.body}" else n.body
+                                                        "[${n.appDisplayName}] $text"
+                                                    }
+                                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                    clipboard?.setPrimaryClip(ClipData.newPlainText("Notificaciones Wallet", combined))
+                                                    val msg = if (chosen.size == 1) {
+                                                        "1 notificación copiada"
+                                                    } else {
+                                                        "${chosen.size} notificaciones copiadas"
+                                                    }
+                                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                    selectedNotificationIds = emptySet()
+                                                }
+                                            },
+                                            modifier = Modifier.size(38.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.ContentCopy,
+                                                contentDescription = "Copiar seleccionadas",
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                val idsToDelete = selectedNotificationIds.toList()
+                                                onAction(WalletAction.DeleteNotifications(idsToDelete))
+                                                selectedNotificationIds = emptySet()
+                                            },
+                                            modifier = Modifier.size(38.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.DeleteOutline,
+                                                contentDescription = "Eliminar seleccionadas",
+                                                tint = MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "Registro local (${state.allNotifications.size}) • Mantén presionado para seleccionar varias",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
-                items(
-                    items = state.allNotifications,
-                    key = { it.id }
-                ) { notif ->
-                    NotificationAuditCard(notif)
+
+                if (state.allNotifications.isEmpty()) {
+                    item(key = "bank_empty") {
+                        Card(
+                            shape = WalletCardShape,
+                            colors = walletCardColors(),
+                            border = walletCardBorder(),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Aún no hay notificaciones registradas.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
+                    }
+                } else {
+                    items(
+                        items = state.allNotifications,
+                        key = { it.id }
+                    ) { notif ->
+                        val isSelected = notif.id in selectedNotificationIds
+                        NotificationAuditCard(
+                            notif = notif,
+                            isSelectionMode = isSelectionMode,
+                            isSelected = isSelected,
+                            onToggleSelect = {
+                                selectedNotificationIds = if (isSelected) {
+                                    selectedNotificationIds - notif.id
+                                } else {
+                                    selectedNotificationIds + notif.id
+                                }
+                            },
+                            onLongPress = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                selectedNotificationIds = selectedNotificationIds + notif.id
+                            }
+                        )
+                    }
+                }
+            }
                 }
             }
         }
@@ -366,7 +630,12 @@ private fun PendingNotificationDraftCard(
         mutableStateOf(draft.extractedMerchant ?: "")
     }
 
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        shape = WalletCardShape,
+        colors = walletCardColors(),
+        border = walletCardBorder(),
+        modifier = Modifier.fillMaxWidth()
+    ) {
         Column(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -521,8 +790,15 @@ private fun PendingNotificationDraftCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun NotificationAuditCard(notif: NotificationRecord) {
+private fun NotificationAuditCard(
+    notif: NotificationRecord,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
+    onToggleSelect: () -> Unit,
+    onLongPress: () -> Unit
+) {
     val context = LocalContext.current
     val badgeColor = when (notif.processingStatus) {
         NotificationProcessingStatus.AUTO_POSTED,
@@ -541,58 +817,106 @@ private fun NotificationAuditCard(notif: NotificationRecord) {
         Toast.makeText(context, "Notificación copiada al portapapeles", Toast.LENGTH_SHORT).show()
     }
 
+    val cardBgColor by animateColorAsState(
+        targetValue = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+        else MaterialTheme.colorScheme.surface,
+        animationSpec = tween(200, easing = FastOutSlowInEasing),
+        label = "notif_card_bg"
+    )
+    val cardBorderColor by animateColorAsState(
+        targetValue = if (isSelected) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f),
+        animationSpec = tween(200, easing = FastOutSlowInEasing),
+        label = "notif_card_border_color"
+    )
+    val cardBorderWidth by animateDpAsState(
+        targetValue = if (isSelected) 1.5.dp else 1.dp,
+        animationSpec = tween(200, easing = FastOutSlowInEasing),
+        label = "notif_card_border_width"
+    )
+
     Card(
+        shape = WalletCardShape,
+        colors = walletCardColors(cardBgColor),
+        border = BorderStroke(cardBorderWidth, cardBorderColor),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = copyNotificationText)
-    ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = notif.appDisplayName,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f)
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Surface(
-                        color = badgeColor.copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(6.dp)
-                    ) {
-                        Text(
-                            text = notif.processingStatus.name,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = badgeColor,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Default.ContentCopy,
-                        contentDescription = "Copiar notificación",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "${notif.title}: ${notif.body}",
-                style = MaterialTheme.typography.bodySmall
+            .animateContentSize(tween(200, easing = FastOutSlowInEasing))
+            .combinedClickable(
+                onClick = {
+                    if (isSelectionMode) onToggleSelect() else copyNotificationText()
+                },
+                onLongClick = onLongPress
             )
-            if (notif.matchedRuleId != null) {
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            AnimatedVisibility(
+                visible = isSelectionMode,
+                enter = expandHorizontally(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+                exit = shrinkHorizontally(tween(160, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
+            ) {
+                Checkbox(
+                    checked = isSelected,
+                    onCheckedChange = { onToggleSelect() },
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = notif.appDisplayName,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            color = badgeColor.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = notif.processingStatus.name,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = badgeColor,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        if (!isSelectionMode) {
+                            Icon(
+                                imageVector = Icons.Default.ContentCopy,
+                                contentDescription = "Copiar notificación",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Regla: ${notif.matchedRuleId} • ${notif.extractedMoney?.format(true).orEmpty()}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "${notif.title}: ${notif.body}",
+                    style = MaterialTheme.typography.bodySmall
                 )
+                if (notif.matchedRuleId != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Regla: ${notif.matchedRuleId} • ${notif.extractedMoney?.format(true).orEmpty()}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }

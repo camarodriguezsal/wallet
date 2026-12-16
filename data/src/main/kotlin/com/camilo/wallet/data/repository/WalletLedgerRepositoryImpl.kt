@@ -18,6 +18,7 @@ import com.camilo.wallet.domain.model.LedgerTransaction
 import com.camilo.wallet.domain.model.MerchantMemoryRule
 import com.camilo.wallet.domain.model.MonitoredAppConfig
 import com.camilo.wallet.domain.model.NotificationRecord
+import com.camilo.wallet.domain.model.TransactionType
 import com.camilo.wallet.domain.nlp.BuiltInRulePacks
 import com.camilo.wallet.domain.nlp.CountryRulePack
 import com.camilo.wallet.domain.repository.LedgerBackupService
@@ -215,14 +216,51 @@ class WalletLedgerRepositoryImpl(
     override suspend fun upsertSubAccountSuggestion(suggestion: DiscoveredSubAccountSuggestion) =
         withContext(ioDispatcher) { dao.upsertSubAccountSuggestion(suggestion.toEntity()) }
 
+    override suspend fun upsertCategory(category: Category) =
+        withContext(ioDispatcher) { dao.upsertCategory(category.toEntity()) }
+
+    override suspend fun deleteCategory(categoryId: String) =
+        withContext(ioDispatcher) {
+            if (categoryId == DefaultCatalog.CAT_OTHER_EXPENSE || categoryId == DefaultCatalog.CAT_OTHER_INCOME) {
+                return@withContext
+            }
+            val affectedTxs = dao.getTransactions().filter { it.categoryId == categoryId }
+            if (affectedTxs.isNotEmpty()) {
+                val updated = affectedTxs.map { tx ->
+                    val fallbackCat = if (tx.type == TransactionType.INCOME.name) {
+                        DefaultCatalog.CAT_OTHER_INCOME
+                    } else {
+                        DefaultCatalog.CAT_OTHER_EXPENSE
+                    }
+                    tx.copy(categoryId = fallbackCat)
+                }
+                dao.upsertTransactions(updated)
+            }
+            dao.deleteCategory(categoryId)
+        }
+
     override suspend fun upsertTransaction(transaction: LedgerTransaction) =
         withContext(ioDispatcher) { dao.upsertTransaction(transaction.toEntity()) }
 
     override suspend fun deleteTransaction(transactionId: String) =
         withContext(ioDispatcher) { dao.deleteTransaction(transactionId) }
 
+    override suspend fun deleteTransactions(transactionIds: List<String>) =
+        withContext(ioDispatcher) {
+            if (transactionIds.isNotEmpty()) {
+                dao.deleteTransactions(transactionIds)
+            }
+        }
+
     override suspend fun upsertNotification(record: NotificationRecord) =
         withContext(ioDispatcher) { dao.upsertNotification(record.toEntity()) }
+
+    override suspend fun deleteNotifications(notificationIds: List<String>) =
+        withContext(ioDispatcher) {
+            if (notificationIds.isNotEmpty()) {
+                dao.deleteNotifications(notificationIds)
+            }
+        }
 
     override suspend fun upsertMonitoredApp(config: MonitoredAppConfig) =
         withContext(ioDispatcher) { dao.upsertMonitoredApp(config.toEntity()) }

@@ -1,5 +1,18 @@
 package com.camilo.wallet.presentation.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
@@ -30,32 +43,41 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CurrencyExchange
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -68,6 +90,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -81,9 +105,15 @@ import com.camilo.wallet.domain.model.CategoryType
 import com.camilo.wallet.domain.model.LedgerTransaction
 import com.camilo.wallet.domain.model.TransactionLifecycleStatus
 import com.camilo.wallet.domain.model.TransactionType
+import com.camilo.wallet.domain.usecase.InstitutionBalanceGroup
 import com.camilo.wallet.presentation.WalletAction
 import com.camilo.wallet.presentation.WalletUiState
+import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 
 private enum class TxFilterMode(val label: String) {
     ALL("Todos"),
@@ -107,8 +137,16 @@ fun TransactionsScreen(
     onAction: (WalletAction) -> Unit
 ) {
     val financeColors = LocalFinanceColors.current
+    val haptic = LocalHapticFeedback.current
     var query by rememberSaveable { mutableStateOf("") }
     var filterMode by rememberSaveable { mutableStateOf(TxFilterMode.ALL) }
+    var selectedTxIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showBulkDeleteConfirm by remember { mutableStateOf(false) }
+    val isSelectionMode = selectedTxIds.isNotEmpty()
+
+    BackHandler(enabled = isSelectionMode) {
+        selectedTxIds = emptySet()
+    }
 
     val filteredTransactions by remember(state.allTransactions, query, filterMode) {
         derivedStateOf {
@@ -166,31 +204,109 @@ fun TransactionsScreen(
     ) {
         item(key = "tx_header") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom
-                ) {
-                    Text(
-                        text = "Historial",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "${filteredTransactions.size} movs",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                AnimatedContent(
+                    targetState = isSelectionMode,
+                    transitionSpec = {
+                        if (targetState) {
+                            (fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                                slideInVertically(tween(200, easing = FastOutSlowInEasing)) { -it / 4 })
+                                .togetherWith(fadeOut(tween(130)))
+                        } else {
+                            (fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+                                slideInVertically(tween(180, easing = FastOutSlowInEasing)) { it / 4 })
+                                .togetherWith(
+                                    fadeOut(tween(140)) +
+                                        slideOutVertically(tween(140)) { -it / 4 }
+                                )
+                        }
+                    },
+                    label = "history_selection_header"
+                ) { selecting ->
+                    if (selecting) {
+                        val visibleIds = filteredTransactions.map { it.id }.toSet()
+                        val allSelected = visibleIds.isNotEmpty() && selectedTxIds.containsAll(visibleIds)
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = { selectedTxIds = emptySet() },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Close,
+                                            contentDescription = "Cancelar selección",
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
+                                    Text(
+                                        text = "${selectedTxIds.size} selec.",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = {
+                                            selectedTxIds = if (allSelected) emptySet() else visibleIds
+                                        },
+                                        modifier = Modifier.size(38.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.SelectAll,
+                                            contentDescription = if (allSelected) "Deseleccionar todos" else "Seleccionar todos",
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { showBulkDeleteConfirm = true },
+                                        modifier = Modifier.size(38.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.DeleteOutline,
+                                            contentDescription = "Eliminar seleccionados",
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Bottom
+                        ) {
+                            Text(
+                                text = "Historial",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${filteredTransactions.size} movs",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
 
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = { Text("Buscar comercio, nota o moneda...") },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    shape = RoundedCornerShape(16.dp),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                WalletSearchPillBar(
+                    query = query,
+                    onQueryChange = { query = it },
+                    placeholder = "Buscar comercio, nota o moneda..."
                 )
 
                 Row(
@@ -213,6 +329,9 @@ fun TransactionsScreen(
         if (groupedByDay.isEmpty()) {
             item(key = "empty_tx") {
                 Card(
+                    shape = WalletCardShape,
+                    colors = walletCardColors(),
+                    border = walletCardBorder(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 12.dp)
@@ -262,17 +381,54 @@ fun TransactionsScreen(
                     items = dayGroup.transactions,
                     key = { it.id }
                 ) { tx ->
+                    val isSelected = tx.id in selectedTxIds
                     TransactionRowCard(
                         tx = tx,
                         accountName = accountsById[tx.accountId]?.name ?: "Cuenta",
                         destinationAccountName = tx.destinationAccountId?.let { accountsById[it]?.name },
                         categoryName = tx.categoryId?.let { categoriesById[it]?.name },
                         onEdit = { onEditTransaction(tx) },
-                        onDelete = { onAction(WalletAction.DeleteTransaction(tx.id)) }
+                        onDelete = { onAction(WalletAction.DeleteTransaction(tx.id)) },
+                        isSelectionMode = isSelectionMode,
+                        isSelected = isSelected,
+                        onToggleSelect = {
+                            selectedTxIds = if (isSelected) selectedTxIds - tx.id else selectedTxIds + tx.id
+                        },
+                        onLongPress = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            selectedTxIds = selectedTxIds + tx.id
+                        }
                     )
                 }
             }
         }
+    }
+
+    if (showBulkDeleteConfirm && selectedTxIds.isNotEmpty()) {
+        val count = selectedTxIds.size
+        AlertDialog(
+            onDismissRequest = { showBulkDeleteConfirm = false },
+            title = { Text(if (count == 1) "Eliminar movimiento" else "Eliminar $count movimientos") },
+            text = {
+                Text(
+                    if (count == 1) "¿Seguro que quieres eliminar el movimiento seleccionado?"
+                    else "¿Seguro que quieres eliminar los $count movimientos seleccionados? Esta acción no se puede deshacer."
+                )
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        onAction(WalletAction.DeleteTransactions(selectedTxIds.toList()))
+                        selectedTxIds = emptySet()
+                        showBulkDeleteConfirm = false
+                    }
+                ) { Text("Eliminar") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBulkDeleteConfirm = false }) { Text("Cancelar") }
+            }
+        )
     }
 }
 
@@ -315,16 +471,30 @@ fun AddMultiCurrencyTransactionDialog(
 
     val isEditing = editingTransaction != null
     val financeColors = LocalFinanceColors.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    val initialAccount = remember(editingTransaction?.id, preselectedAccountId, accounts) {
-        val targetId = editingTransaction?.accountId ?: preselectedAccountId
-        targetId?.let { id -> accounts.firstOrNull { it.id == id } } ?: accounts.first()
+    val orderedGroups = state.dashboard?.institutionGroups.orEmpty()
+    val orderedAccounts = remember(orderedGroups, accounts) {
+        if (orderedGroups.isEmpty()) {
+            accounts
+        } else {
+            val fromGroups = orderedGroups.flatMap { grp ->
+                buildList {
+                    grp.globalAccount?.account?.let { add(it) }
+                    grp.subAccounts.forEach { add(it.account) }
+                }
+            }
+            val includedIds = fromGroups.map { it.id }.toSet()
+            fromGroups + accounts.filter { it.id !in includedIds }
+        }
     }
-    val initialDestAccount = remember(editingTransaction?.id, initialAccount.id, accounts) {
-        editingTransaction?.destinationAccountId?.let { id -> accounts.firstOrNull { it.id == id } }
-            ?: accounts.firstOrNull { it.id != initialAccount.id }
-            ?: accounts.first()
+
+    val initialAccount = remember(editingTransaction?.id, preselectedAccountId, orderedAccounts) {
+        val targetId = editingTransaction?.accountId ?: preselectedAccountId
+        targetId?.let { id -> orderedAccounts.firstOrNull { it.id == id } } ?: orderedAccounts.first()
+    }
+    val initialDestAccount = remember(editingTransaction?.id, initialAccount.id, orderedAccounts) {
+        editingTransaction?.destinationAccountId?.let { id -> orderedAccounts.firstOrNull { it.id == id } }
+            ?: orderedAccounts.firstOrNull { it.id != initialAccount.id }
+            ?: orderedAccounts.first()
     }
 
     var type by remember(editingTransaction?.id) {
@@ -362,6 +532,17 @@ fun AddMultiCurrencyTransactionDialog(
     }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
+    val initialZonedDateTime = remember(editingTransaction?.id) {
+        val ms = editingTransaction?.timestampEpochMillis ?: System.currentTimeMillis()
+        Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
+    }
+    var selectedDate by remember(editingTransaction?.id) { mutableStateOf(initialZonedDateTime.toLocalDate()) }
+    var selectedTime by remember(editingTransaction?.id) { mutableStateOf(initialZonedDateTime.toLocalTime().withSecond(0).withNano(0)) }
+    var hasCustomDateTime by remember(editingTransaction?.id) { mutableStateOf(false) }
+    var showAdvancedDateTime by remember(editingTransaction?.id) { mutableStateOf(false) }
+    var showDatePicker by remember { mutableStateOf(false) }
+    var showTimePicker by remember { mutableStateOf(false) }
+
     val matchingCategories = remember(state.categories, type) {
         val targetCatType = if (type == TransactionType.INCOME) CategoryType.INCOME else CategoryType.EXPENSE
         state.categories.filter { it.type == targetCatType }
@@ -374,6 +555,17 @@ fun AddMultiCurrencyTransactionDialog(
         )
     }
     var categoryMenuExpanded by remember { mutableStateOf(false) }
+    var showCreateCategoryDialog by remember { mutableStateOf(false) }
+    var pendingCreatedCategoryName by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(matchingCategories, pendingCreatedCategoryName) {
+        val targetName = pendingCreatedCategoryName ?: return@LaunchedEffect
+        val created = matchingCategories.lastOrNull { it.name.equals(targetName, ignoreCase = true) }
+        if (created != null) {
+            selectedCategory = created
+            pendingCreatedCategoryName = null
+        }
+    }
 
     LaunchedEffect(paymentCurrency, selectedAccount.currency) {
         if (paymentCurrency != selectedAccount.currency) {
@@ -400,23 +592,15 @@ fun AddMultiCurrencyTransactionDialog(
         TransactionType.TRANSFER -> financeColors.transfer
     }
 
-    ModalBottomSheet(
+    WalletModalSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            if (isEditing) {
+        headerContent = if (isEditing) {
+            {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .padding(bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -434,6 +618,16 @@ fun AddMultiCurrencyTransactionDialog(
                     }
                 }
             }
+        } else null
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(tween(200, easing = FastOutSlowInEasing))
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
 
             // 1. Segmented Type Pill Selector
             Surface(
@@ -611,15 +805,16 @@ fun AddMultiCurrencyTransactionDialog(
                 }
             }
 
-            // 3. One-Tap Visual Source Account Selector
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // 3. Hierarchical Source Account Selector (respects custom account order; shows sub-accounts only when selected!)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = if (type == TransactionType.TRANSFER) "Desde cuenta" else "Cuenta",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold
                 )
-                AccountHorizontalSelector(
-                    accounts = accounts,
+                HierarchicalAccountSelector(
+                    groups = orderedGroups,
+                    fallbackAccounts = orderedAccounts,
                     selectedAccountId = selectedAccount.id,
                     onSelect = { acct ->
                         selectedAccount = acct
@@ -627,86 +822,91 @@ fun AddMultiCurrencyTransactionDialog(
                             paymentCurrency = acct.currency
                         }
                         if (destinationAccount.id == acct.id) {
-                            accounts.firstOrNull { it.id != acct.id }?.let { destinationAccount = it }
+                            orderedAccounts.firstOrNull { it.id != acct.id }?.let { destinationAccount = it }
                         }
                     }
                 )
             }
 
-            // 4. Destination Account (for Transfers) OR Visual Category Chips
+            // 4. Destination Account (for Transfers) OR Category Dropdown with "+ Nueva categoría"
             if (type == TransactionType.TRANSFER) {
-                val destCandidates = accounts.filter { it.id != selectedAccount.id }
-                if (destCandidates.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (orderedAccounts.size > 1) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             text = "Hacia cuenta destino",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold
                         )
-                        AccountHorizontalSelector(
-                            accounts = destCandidates,
+                        HierarchicalAccountSelector(
+                            groups = orderedGroups,
+                            fallbackAccounts = orderedAccounts,
                             selectedAccountId = destinationAccount.id,
+                            excludeAccountId = selectedAccount.id,
                             onSelect = { destinationAccount = it }
                         )
                     }
                 }
             } else {
-                ExposedDropdownMenuBox(
+                SheetDropdownField(
+                    label = "Categorías",
+                    valueText = selectedCategory?.name ?: "Seleccionar categoría",
                     expanded = categoryMenuExpanded,
-                    onExpandedChange = { categoryMenuExpanded = !categoryMenuExpanded },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    OutlinedTextField(
-                        value = selectedCategory?.name ?: "Seleccionar categoría",
-                        onValueChange = {},
-                        readOnly = true,
-                        singleLine = true,
-                        label = { Text("Categorías") },
-                        leadingIcon = selectedCategory?.let { cat ->
-                            {
-                                Box(
-                                    modifier = Modifier
-                                        .size(12.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(cat.colorHex))
-                                )
-                            }
-                        },
-                        trailingIcon = {
-                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = categoryMenuExpanded)
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
-                            .fillMaxWidth()
-                    )
-                    ExposedDropdownMenu(
-                        expanded = categoryMenuExpanded,
-                        onDismissRequest = { categoryMenuExpanded = false }
-                    ) {
-                        matchingCategories.forEach { cat ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = cat.name,
-                                        fontWeight = if (selectedCategory?.id == cat.id) FontWeight.Bold else FontWeight.Normal
-                                    )
-                                },
-                                leadingIcon = {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(10.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(cat.colorHex))
-                                    )
-                                },
-                                onClick = {
-                                    selectedCategory = cat
-                                    categoryMenuExpanded = false
-                                }
+                    onExpandedChange = { categoryMenuExpanded = it },
+                    leadingContent = selectedCategory?.let { cat ->
+                        {
+                            Box(
+                                modifier = Modifier
+                                    .size(12.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(cat.colorHex))
                             )
                         }
                     }
+                ) {
+                    matchingCategories.forEach { cat ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = cat.name,
+                                    fontWeight = if (selectedCategory?.id == cat.id) FontWeight.Bold else FontWeight.Normal
+                                )
+                            },
+                            leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(cat.colorHex))
+                                )
+                            },
+                            onClick = {
+                                selectedCategory = cat
+                                categoryMenuExpanded = false
+                            }
+                        )
+                    }
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = "Nueva categoría",
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        onClick = {
+                            categoryMenuExpanded = false
+                            showCreateCategoryDialog = true
+                        }
+                    )
                 }
             }
 
@@ -737,6 +937,87 @@ fun AddMultiCurrencyTransactionDialog(
                 modifier = Modifier.fillMaxWidth()
             )
 
+            // 5b. Collapsible Advanced Date & Time Section (closed by default)
+            val timeFormatter = remember { DateTimeFormatter.ofPattern("HH:mm") }
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showAdvancedDateTime = !showAdvancedDateTime }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = if (hasCustomDateTime) {
+                            "Opciones avanzadas • $selectedDate ${selectedTime.format(timeFormatter)}"
+                        } else {
+                            "Opciones avanzadas (fecha y hora)"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Icon(
+                        if (showAdvancedDateTime) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = showAdvancedDateTime) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { showDatePicker = true },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1.2f)
+                        ) {
+                            Icon(
+                                Icons.Default.DateRange,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(selectedDate.toString())
+                        }
+                        OutlinedButton(
+                            onClick = { showTimePicker = true },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(0.9f)
+                        ) {
+                            Icon(
+                                Icons.Default.AccessTime,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(selectedTime.format(timeFormatter))
+                        }
+                    }
+                    if (hasCustomDateTime) {
+                        Text(
+                            text = if (isEditing) "Restablecer fecha/hora original" else "Usar fecha y hora actual",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.clickable {
+                                selectedDate = initialZonedDateTime.toLocalDate()
+                                selectedTime = initialZonedDateTime.toLocalTime().withSecond(0).withNano(0)
+                                hasCustomDateTime = false
+                            }
+                        )
+                    }
+                }
+            }
+
             // 6. Action Buttons
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -754,6 +1035,14 @@ fun AddMultiCurrencyTransactionDialog(
                     onClick = {
                         val origMoney = Money.fromMajor(amountMajor, paymentCurrency)
                         val customRate = customRateText.replace(",", ".").toDoubleOrNull()?.takeIf { it > 0.0 }
+                        val customTimestampMs = if (hasCustomDateTime) {
+                            selectedDate.atTime(selectedTime)
+                                .atZone(ZoneId.systemDefault())
+                                .toInstant()
+                                .toEpochMilli()
+                        } else {
+                            null
+                        }
                         if (editingTransaction != null) {
                             onAction(
                                 WalletAction.UpdateTransaction(
@@ -765,7 +1054,8 @@ fun AddMultiCurrencyTransactionDialog(
                                     categoryId = if (type == TransactionType.TRANSFER) null else selectedCategory?.id,
                                     merchantName = merchantText,
                                     note = noteText,
-                                    customRateToAccount = customRate
+                                    customRateToAccount = customRate,
+                                    customTimestampEpochMillis = customTimestampMs
                                 )
                             )
                         } else {
@@ -778,7 +1068,8 @@ fun AddMultiCurrencyTransactionDialog(
                                     categoryId = if (type == TransactionType.TRANSFER) null else selectedCategory?.id,
                                     merchantName = merchantText,
                                     note = noteText,
-                                    customRateToAccount = customRate
+                                    customRateToAccount = customRate,
+                                    customTimestampEpochMillis = customTimestampMs
                                 )
                             )
                         }
@@ -801,6 +1092,80 @@ fun AddMultiCurrencyTransactionDialog(
         }
     }
 
+    if (showDatePicker) {
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = selectedDate
+                .atStartOfDay(ZoneOffset.UTC)
+                .toInstant()
+                .toEpochMilli()
+        )
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        datePickerState.selectedDateMillis?.let { ms ->
+                            selectedDate = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
+                            hasCustomDateTime = true
+                        }
+                        showDatePicker = false
+                    }
+                ) { Text("Aceptar") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) { Text("Cancelar") }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
+
+    if (showTimePicker) {
+        val timePickerState = rememberTimePickerState(
+            initialHour = selectedTime.hour,
+            initialMinute = selectedTime.minute,
+            is24Hour = true
+        )
+        AlertDialog(
+            onDismissRequest = { showTimePicker = false },
+            title = { Text("Seleccionar hora") },
+            text = {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    TimePicker(state = timePickerState)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        selectedTime = LocalTime.of(timePickerState.hour, timePickerState.minute)
+                        hasCustomDateTime = true
+                        showTimePicker = false
+                    }
+                ) { Text("Aceptar") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTimePicker = false }) { Text("Cancelar") }
+            }
+        )
+    }
+
+    if (showCreateCategoryDialog) {
+        val targetCatType = if (type == TransactionType.INCOME) CategoryType.INCOME else CategoryType.EXPENSE
+        CreateCategoryDialog(
+            initialType = targetCatType,
+            allowTypeChange = false,
+            onDismiss = { showCreateCategoryDialog = false },
+            onConfirm = { newName, catType, colorHex ->
+                pendingCreatedCategoryName = newName
+                onAction(WalletAction.CreateCategory(name = newName, type = catType, colorHex = colorHex))
+                showCreateCategoryDialog = false
+            }
+        )
+    }
+
     if (showDeleteConfirm && editingTransaction != null) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
@@ -820,6 +1185,160 @@ fun AddMultiCurrencyTransactionDialog(
                 TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancelar") }
             }
         )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun HierarchicalAccountSelector(
+    groups: List<InstitutionBalanceGroup>,
+    fallbackAccounts: List<Account>,
+    selectedAccountId: String,
+    excludeAccountId: String? = null,
+    onSelect: (Account) -> Unit
+) {
+    // Build groups with their eligible accounts, strictly preserving the user's custom group order!
+    val eligibleGroups = remember(groups, excludeAccountId) {
+        groups.mapNotNull { group ->
+            val allInGroup = buildList {
+                group.globalAccount?.account?.let { add(it) }
+                group.subAccounts.forEach { add(it.account) }
+            }.filter { it.id != excludeAccountId }
+            if (allInGroup.isEmpty()) null else group to allInGroup
+        }
+    }
+
+    if (eligibleGroups.isEmpty()) {
+        val candidates = fallbackAccounts.filter { it.id != excludeAccountId }
+        AccountHorizontalSelector(
+            accounts = candidates,
+            selectedAccountId = selectedAccountId,
+            onSelect = onSelect
+        )
+        return
+    }
+
+    val selectedEntry = eligibleGroups.firstOrNull { (_, accts) ->
+        accts.any { it.id == selectedAccountId }
+    } ?: eligibleGroups.first()
+    val (selectedGroup, selectedGroupAccounts) = selectedEntry
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Level 1: Top-level banks / groups in user's exact custom order (NO sub-accounts mixed in!)
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            items(
+                items = eligibleGroups,
+                key = { (grp, _) -> grp.groupKey }
+            ) { (group, groupAccounts) ->
+                val isGroupSelected = group.groupKey == selectedGroup.groupKey
+                val accentColor = Color(group.accentColorHex)
+                val defaultAcct = groupAccounts.first()
+                val subtitle = if (groupAccounts.size > 1) {
+                    "${groupAccounts.size} opciones"
+                } else {
+                    defaultAcct.currency.name
+                }
+                Surface(
+                    color = if (isGroupSelected) MaterialTheme.colorScheme.secondaryContainer
+                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .width(146.dp)
+                        .then(
+                            if (isGroupSelected) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp))
+                            else Modifier
+                        )
+                        .clickable {
+                            if (!isGroupSelected) {
+                                onSelect(defaultAcct)
+                            }
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(12.dp)
+                                .clip(CircleShape)
+                                .background(accentColor)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = group.groupTitle,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (isGroupSelected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 3500, repeatDelayMillis = 3500)
+                            )
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                        if (isGroupSelected) {
+                            Icon(
+                                Icons.Default.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Level 2: Only shown if the selected bank actually has Global + sub-accounts/cards!
+        AnimatedVisibility(
+            visible = selectedGroupAccounts.size > 1,
+            enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+            exit = shrinkVertically(tween(160, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Cuenta o tarjeta en ${selectedGroup.groupTitle}:",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(
+                        items = selectedGroupAccounts,
+                        key = { it.id }
+                    ) { subAcct ->
+                        val isSubSelected = subAcct.id == selectedAccountId
+                        val isGlobalOption = subAcct.id == selectedGroup.globalAccount?.account?.id
+                        val chipLabel = if (isGlobalOption) {
+                            "Global (${subAcct.currency.name})"
+                        } else {
+                            val hint = subAcct.accountNumberHint?.takeIf { it.isNotBlank() }?.let { " *$it" }.orEmpty()
+                            "${subAcct.name}$hint"
+                        }
+                        FilterChip(
+                            selected = isSubSelected,
+                            onClick = { onSelect(subAcct) },
+                            label = {
+                                Text(
+                                    text = chipLabel,
+                                    maxLines = 1,
+                                    fontWeight = if (isSubSelected) FontWeight.SemiBold else FontWeight.Normal
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -866,7 +1385,7 @@ private fun AccountHorizontalSelector(
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1,
-                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1000)
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 3500, repeatDelayMillis = 3500)
                         )
                         Text(
                             text = acct.currency.name,

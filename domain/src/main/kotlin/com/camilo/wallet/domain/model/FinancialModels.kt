@@ -291,6 +291,7 @@ enum class DashboardWidgetId(val displayNameEs: String) {
     BANKS_GRID("Bancos y Cuentas"),
     AUTO_CONTRIBUTIONS("Aportes Automáticos"),
     CASH_FLOW("Flujo de Caja"),
+    BALANCE_TREND("Tendencia del Saldo"),
     EVOLUTION_CHART("Evolución"),
     CATEGORY_DONUT("Distribución por Categorías"),
     RECENT_TRANSACTIONS("Últimos Movimientos");
@@ -301,11 +302,31 @@ enum class DashboardWidgetId(val displayNameEs: String) {
             BANKS_GRID,
             AUTO_CONTRIBUTIONS,
             CASH_FLOW,
+            BALANCE_TREND,
             EVOLUTION_CHART,
             CATEGORY_DONUT,
             RECENT_TRANSACTIONS
         )
     }
+}
+
+@Serializable
+enum class BalanceTrendPeriod(val displayNameEs: String) {
+    THIS_WEEK("Esta semana"),
+    LAST_7_DAYS("Últimos 7 días"),
+    THIS_MONTH("Este mes"),
+    LAST_30_DAYS("Últimos 30 días"),
+    THIS_YEAR("Este año")
+}
+
+@Serializable
+enum class CashFlowPeriod(val displayNameEs: String) {
+    TODAY("Hoy"),
+    THIS_WEEK("Esta semana"),
+    LAST_7_DAYS("Últimos 7 días"),
+    THIS_MONTH("Este mes"),
+    LAST_30_DAYS("Últimos 30 días"),
+    THIS_YEAR("Este año")
 }
 
 @Serializable
