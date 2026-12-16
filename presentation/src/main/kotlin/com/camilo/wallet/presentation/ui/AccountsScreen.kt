@@ -492,6 +492,7 @@ fun AccountsScreen(
                         items = summary.institutionGroups,
                         key = { it.groupKey },
                         spacing = 10.dp,
+                        dragHandleWidth = 48.dp,
                         onDraggingStateChange = { isReorderingDragActive = it },
                         onReorder = { reordered ->
                             onAction(
@@ -725,6 +726,7 @@ private fun CompactAccountGroupCard(
                 if (isDragging) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, WalletCardShape)
                 else Modifier
             )
+            .clip(WalletCardShape)
             .clickable(onClick = onClick),
         shape = WalletCardShape,
         border = if (isDragging) null else walletCardBorder(),
@@ -1455,7 +1457,9 @@ private fun CreateBankDialog(
                                 color = MaterialTheme.colorScheme.surface,
                                 shape = RoundedCornerShape(10.dp),
                                 shadowElevation = 1.dp,
-                                modifier = Modifier.clickable { currencyExpanded = true }
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { currencyExpanded = true }
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -1540,6 +1544,7 @@ private fun CreateBankDialog(
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
                     .clickable { showAdvanced = !showAdvanced }
             ) {
                 Row(
@@ -1709,6 +1714,7 @@ private fun EditInstitutionDialog(
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
                                     .clickable { routingMode = modeOption }
                             ) {
                                 Box(
@@ -1756,6 +1762,7 @@ private fun EditInstitutionDialog(
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
                     .clickable { showAdvancedSms = !showAdvancedSms }
             ) {
                 Row(

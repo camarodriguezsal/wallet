@@ -283,9 +283,10 @@ fun CreateAutoContributionDialog(
     var targetAccount by remember { mutableStateOf(initialTarget) }
     var targetMenuOpen by remember { mutableStateOf(false) }
 
-    // null sourceAccount == "Dinero nuevo (Ingreso directo)", non-null == transfer from that own account!
-    var sourceAccount by remember(targetAccount.id) {
-        mutableStateOf(accounts.firstOrNull { it.id != targetAccount.id })
+    // Default to Direct Income (no source account required!), user can toggle to "Desde otra cuenta" in 1 tap
+    var useOwnSourceAccount by remember { mutableStateOf(false) }
+    var sourceAccount by remember {
+        mutableStateOf<Account?>(null)
     }
     var sourceMenuOpen by remember { mutableStateOf(false) }
 
@@ -448,6 +449,7 @@ fun CreateAutoContributionDialog(
                             if (isCalendar) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp))
                             else Modifier
                         )
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable { triggerType = AutoContributionTriggerType.SCHEDULED_CALENDAR }
                 ) {
                     Column(
@@ -483,6 +485,7 @@ fun CreateAutoContributionDialog(
                             if (isOnIncome) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp))
                             else Modifier
                         )
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable { triggerType = AutoContributionTriggerType.ON_INCOME_RECEIVED }
                 ) {
                     Column(
@@ -578,7 +581,9 @@ fun CreateAutoContributionDialog(
                                 Surface(
                                     color = MaterialTheme.colorScheme.surface,
                                     shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.clickable { currencyMenuOpen = true }
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { currencyMenuOpen = true }
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -664,6 +669,7 @@ fun CreateAutoContributionDialog(
                                             else MaterialTheme.colorScheme.surface,
                                             modifier = Modifier
                                                 .size(38.dp)
+                                                .clip(CircleShape)
                                                 .clickable { selectedDayOfWeek = dowValue }
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
@@ -748,16 +754,16 @@ fun CreateAutoContributionDialog(
                 }
             }
 
-            // STEP 3: Visual Source -> Destination Dropdowns
+            // STEP 3: Destination Account + Direct Income vs Transfer Source Toggle
             Text(
-                text = "3. ¿De dónde a dónde va el dinero?",
+                text = "3. ¿A qué cuenta entra y de dónde viene?",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold
             )
 
             // Destination Account Dropdown (safe for ModalBottomSheet — no ExposedDropdownMenuBox!)
             SheetDropdownField(
-                label = "Cuenta destino (donde se ahorra)",
+                label = "Cuenta destino (donde entra el dinero)",
                 valueText = "${targetAccount.name} (${targetAccount.currency.name})",
                 expanded = targetMenuOpen,
                 onExpandedChange = { targetMenuOpen = it },
@@ -783,7 +789,7 @@ fun CreateAutoContributionDialog(
                         },
                         onClick = {
                             targetAccount = acct
-                            if (sourceAccount?.id == acct.id) {
+                            if (useOwnSourceAccount && sourceAccount?.id == acct.id) {
                                 sourceAccount = accounts.firstOrNull { it.id != acct.id }
                             }
                             targetMenuOpen = false
@@ -792,51 +798,114 @@ fun CreateAutoContributionDialog(
                 }
             }
 
-            // Unified Source Dropdown (Any own account OR "Dinero nuevo / Ingreso directo")
-            val sourceLabel = sourceAccount?.let { "${it.name} (${it.currency.name})" }
-                ?: "Dinero nuevo (Ingreso directo)"
-            SheetDropdownField(
-                label = if (triggerType == AutoContributionTriggerType.ON_INCOME_RECEIVED)
-                    "Cuenta origen / donde llega el ingreso"
-                else
-                    "¿De dónde sale el dinero?",
-                valueText = sourceLabel,
-                expanded = sourceMenuOpen,
-                onExpandedChange = { sourceMenuOpen = it },
-                leadingContent = sourceAccount?.let { src ->
-                    {
-                        Box(
-                            modifier = Modifier
-                                .size(11.dp)
-                                .clip(CircleShape)
-                                .background(Color(src.colorHex))
-                        )
+            // Clear 2-option segmented selector: "Ingreso directo" (no source account!) vs "Desde otra cuenta"
+            val otherAccounts = remember(accounts, targetAccount.id) {
+                accounts.filter { it.id != targetAccount.id }
+            }
+            if (otherAccounts.isNotEmpty()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf(
+                            false to "Ingreso directo",
+                            true to "Desde otra cuenta"
+                        ).forEach { (fromOwn, lbl) ->
+                            val selected = useOwnSourceAccount == fromOwn
+                            Surface(
+                                color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+                                shadowElevation = if (selected) 2.dp else 0.dp,
+                                shape = RoundedCornerShape(9.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .clickable {
+                                        useOwnSourceAccount = fromOwn
+                                        sourceAccount = if (fromOwn) {
+                                            sourceAccount?.takeIf { it.id != targetAccount.id }
+                                                ?: otherAccounts.firstOrNull()
+                                        } else {
+                                            null
+                                        }
+                                    }
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp)
+                                ) {
+                                    Text(
+                                        text = lbl,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
-            ) {
-                DropdownMenuItem(
-                    text = { Text("Dinero nuevo (Ingreso directo / Nómina)") },
-                    onClick = {
-                        sourceAccount = null
-                        sourceMenuOpen = false
-                    }
+            }
+
+            AnimatedVisibility(visible = !useOwnSourceAccount) {
+                Text(
+                    text = "Se sumará directamente como ingreso en ${targetAccount.name}, sin descontar de ninguna otra cuenta.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                accounts.filter { it.id != targetAccount.id }.forEach { acct ->
-                    DropdownMenuItem(
-                        text = { Text("${acct.name} (${acct.currency.name})") },
-                        leadingIcon = {
+            }
+
+            AnimatedVisibility(visible = useOwnSourceAccount && otherAccounts.isNotEmpty()) {
+                val sourceLabel = sourceAccount?.let { "${it.name} (${it.currency.name})" }
+                    ?: otherAccounts.firstOrNull()?.let { "${it.name} (${it.currency.name})" }
+                    ?: "Seleccionar cuenta"
+                SheetDropdownField(
+                    label = if (triggerType == AutoContributionTriggerType.ON_INCOME_RECEIVED)
+                        "Cuenta origen / donde llega el ingreso"
+                    else
+                        "¿De dónde sale el dinero?",
+                    valueText = sourceLabel,
+                    expanded = sourceMenuOpen,
+                    onExpandedChange = { sourceMenuOpen = it },
+                    leadingContent = sourceAccount?.let { src ->
+                        {
                             Box(
                                 modifier = Modifier
-                                    .size(10.dp)
+                                    .size(11.dp)
                                     .clip(CircleShape)
-                                    .background(Color(acct.colorHex))
+                                    .background(Color(src.colorHex))
                             )
-                        },
-                        onClick = {
-                            sourceAccount = acct
-                            sourceMenuOpen = false
                         }
-                    )
+                    }
+                ) {
+                    otherAccounts.forEach { acct ->
+                        DropdownMenuItem(
+                            text = { Text("${acct.name} (${acct.currency.name})") },
+                            leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(acct.colorHex))
+                                )
+                            },
+                            onClick = {
+                                sourceAccount = acct
+                                sourceMenuOpen = false
+                            }
+                        )
+                    }
                 }
             }
 
@@ -846,6 +915,7 @@ fun CreateAutoContributionDialog(
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
                     .clickable { showAdvancedOptions = !showAdvancedOptions }
             ) {
                 Row(

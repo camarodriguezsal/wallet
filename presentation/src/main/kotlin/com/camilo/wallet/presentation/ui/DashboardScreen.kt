@@ -189,12 +189,20 @@ fun DashboardScreen(
         isOrganizeMode = false
     }
 
-    val visibleWidgets = remember(
+    val pinnedTopWidgets = remember(state.dashboardWidgetOrder) {
+        val topSet = setOf(DashboardWidgetId.BALANCE_HERO, DashboardWidgetId.BANKS_GRID)
+        val ordered = state.dashboardWidgetOrder.filter { it in topSet }
+        if (ordered.size == 2) ordered else listOf(DashboardWidgetId.BANKS_GRID, DashboardWidgetId.BALANCE_HERO)
+    }
+
+    val reorderableWidgets = remember(
         state.dashboardWidgetOrder,
         summary.activeAutoContributionRules,
         summary.recentTransactions
     ) {
+        val topSet = setOf(DashboardWidgetId.BALANCE_HERO, DashboardWidgetId.BANKS_GRID)
         state.dashboardWidgetOrder.filter { widgetId ->
+            if (widgetId in topSet) return@filter false
             when (widgetId) {
                 DashboardWidgetId.AUTO_CONTRIBUTIONS -> summary.activeAutoContributionRules.isNotEmpty()
                 DashboardWidgetId.RECENT_TRANSACTIONS -> summary.recentTransactions.isNotEmpty()
@@ -293,15 +301,355 @@ fun DashboardScreen(
                 }
             }
 
-            // 2. Reorderable Dashboard Widgets (Long-Press + Drag OR ↑/↓ arrows in Organize Mode!)
+            // 2. Pinned Static Top Sections: Saldo Total & Mis Cuentas (never draggable)
+            pinnedTopWidgets.forEach { pinnedId ->
+                when (pinnedId) {
+                    DashboardWidgetId.BALANCE_HERO -> {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = WalletCardShape,
+                            border = cardBorder,
+                            colors = cardColors
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Text(
+                                    text = "Saldo Total",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.Bottom
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "HOY",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            letterSpacing = 0.6.sp
+                                        )
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            text = summary.totalNetWorthInBase.format(includeCurrencyCode = true),
+                                            style = MaterialTheme.typography.headlineSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            text = "vs. periodo",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            text = trendPctLabel,
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = trendDeltaColor
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(14.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Surface(
+                                        color = financeColors.incomeContainer,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                            Text(
+                                                text = "Disponible",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = financeColors.onIncomeContainer
+                                            )
+                                            Text(
+                                                text = summary.availableLiquidInBase.format(),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = financeColors.onIncomeContainer,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        color = financeColors.expenseContainer,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                            Text(
+                                                text = "Deuda",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = financeColors.onExpenseContainer
+                                            )
+                                            Text(
+                                                text = summary.creditCardDebtInBase.format(),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = financeColors.onExpenseContainer,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    DashboardWidgetId.BANKS_GRID -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Mis Cuentas",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .clickable { onNavigateToAccounts() }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                            contentDescription = "Ver todas las cuentas",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Slimmer 3-column solid vibrant capsules + trailing "+ Agregar cuenta"
+                            val gridItems: List<InstitutionBalanceGroup?> =
+                                summary.institutionGroups + listOf(null)
+                            val rows = gridItems.chunked(3)
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                rows.forEach { rowItems ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        rowItems.forEach { group ->
+                                            if (group != null) {
+                                                val brandColor = Color(group.accentColorHex)
+                                                val onBrand = if (brandColor.luminance() > 0.52f) {
+                                                    Color(0xFF111418)
+                                                } else {
+                                                    Color.White
+                                                }
+                                                Surface(
+                                                    color = brandColor,
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(54.dp)
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .clickable { onNavigateToAccountGroup(group.groupKey) }
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .padding(horizontal = 9.dp, vertical = 6.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(
+                                                            2.dp,
+                                                            Alignment.CenterVertically
+                                                        )
+                                                    ) {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.AccountBalance,
+                                                                contentDescription = null,
+                                                                tint = onBrand.copy(alpha = 0.85f),
+                                                                modifier = Modifier.size(12.dp)
+                                                            )
+                                                            Text(
+                                                                text = group.groupTitle,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                fontWeight = FontWeight.Medium,
+                                                                color = onBrand.copy(alpha = 0.92f),
+                                                                maxLines = 1,
+                                                                modifier = Modifier
+                                                                    .weight(1f)
+                                                                    .basicMarquee(
+                                                                        iterations = Int.MAX_VALUE,
+                                                                        initialDelayMillis = 3500,
+                                                                        repeatDelayMillis = 3500
+                                                                    )
+                                                            )
+                                                        }
+                                                        Text(
+                                                            text = group.totalInBaseCurrency.format(),
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = onBrand,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                            } else {
+                                                Surface(
+                                                    color = Color.Transparent,
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    border = BorderStroke(
+                                                        1.dp,
+                                                        MaterialTheme.colorScheme.outlineVariant
+                                                    ),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(54.dp)
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .clickable { onOpenAddBank() }
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .padding(horizontal = 10.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.SpaceBetween
+                                                    ) {
+                                                        Text(
+                                                            text = "Agregar\ncuenta",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = MaterialTheme.colorScheme.primary,
+                                                            lineHeight = 13.sp
+                                                        )
+                                                        Icon(
+                                                            imageVector = Icons.Default.Add,
+                                                            contentDescription = "Agregar cuenta",
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(17.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        repeat(3 - rowItems.size) {
+                                            Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Quick-action horizontal pill bar (Historial, Aportes, Base Currency)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                AssistChip(
+                                    onClick = onNavigateToTransactions,
+                                    shape = RoundedCornerShape(20.dp),
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.ReceiptLong,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = { Text("Historial") }
+                                )
+                                AssistChip(
+                                    onClick = onOpenAutoContributions,
+                                    shape = RoundedCornerShape(20.dp),
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.Autorenew,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.tertiary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = { Text("Aportes") }
+                                )
+                                Box {
+                                    AssistChip(
+                                        onClick = { showCurrencyMenu = true },
+                                        shape = RoundedCornerShape(20.dp),
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Default.CurrencyExchange,
+                                                contentDescription = "Cambiar moneda base",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            Icon(
+                                                Icons.Default.KeyboardArrowDown,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = "Base: ${state.baseCurrency.name}",
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    )
+                                    DropdownMenu(
+                                        expanded = showCurrencyMenu,
+                                        onDismissRequest = { showCurrencyMenu = false }
+                                    ) {
+                                        CurrencyCode.entries.forEach { currency ->
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text("${currency.name} — ${currency.displayNameEs} (${currency.symbol})")
+                                                },
+                                                onClick = {
+                                                    showCurrencyMenu = false
+                                                    onAction(WalletAction.ChangeBaseCurrency(currency))
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    else -> Unit
+                }
+            }
+
+            // 3. Reorderable Lower Dashboard Widgets (Long-Press + Drag OR ↑/↓ arrows in Organize Mode!)
             ReorderableColumn(
-                items = visibleWidgets,
+                items = reorderableWidgets,
                 key = { it.name },
                 spacing = 14.dp,
                 onDraggingStateChange = { isWidgetDragging = it },
-                onReorder = { newVisibleOrder ->
-                    val hiddenWidgets = state.dashboardWidgetOrder.filter { it !in newVisibleOrder }
-                    onAction(WalletAction.ReorderDashboardWidgets(newVisibleOrder + hiddenWidgets))
+                onReorder = { newLowerOrder ->
+                    val combined = pinnedTopWidgets + newLowerOrder
+                    val hiddenWidgets = state.dashboardWidgetOrder.filter { it !in combined }
+                    onAction(WalletAction.ReorderDashboardWidgets(combined + hiddenWidgets))
                 }
             ) { widgetId, isDragging, index, totalCount ->
                 val dragBorderModifier = if (isDragging) {
@@ -310,13 +658,14 @@ fun DashboardScreen(
                     Modifier
                 }
                 val moveWidget = { delta: Int ->
-                    val targetIdx = (index + delta).coerceIn(0, visibleWidgets.lastIndex)
+                    val targetIdx = (index + delta).coerceIn(0, reorderableWidgets.lastIndex)
                     if (targetIdx != index) {
-                        val mutable = visibleWidgets.toMutableList()
+                        val mutable = reorderableWidgets.toMutableList()
                         val item = mutable.removeAt(index)
                         mutable.add(targetIdx, item)
-                        val hiddenWidgets = state.dashboardWidgetOrder.filter { it !in mutable }
-                        onAction(WalletAction.ReorderDashboardWidgets(mutable + hiddenWidgets))
+                        val combined = pinnedTopWidgets + mutable
+                        val hiddenWidgets = state.dashboardWidgetOrder.filter { it !in combined }
+                        onAction(WalletAction.ReorderDashboardWidgets(combined + hiddenWidgets))
                     }
                 }
 
@@ -368,334 +717,8 @@ fun DashboardScreen(
                     }
 
                     when (widgetId) {
-                        DashboardWidgetId.BALANCE_HERO -> {
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = WalletCardShape,
-                                border = if (isDragging) null else cardBorder,
-                                colors = if (isDragging) CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.secondaryContainer
-                                ) else cardColors
-                            ) {
-                                Column(modifier = Modifier.padding(16.dp)) {
-                                    Text(
-                                        text = "Saldo Total",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Spacer(Modifier.height(10.dp))
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.Bottom
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "HOY",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                letterSpacing = 0.6.sp
-                                            )
-                                            Spacer(Modifier.height(2.dp))
-                                            Text(
-                                                text = summary.totalNetWorthInBase.format(includeCurrencyCode = true),
-                                                style = MaterialTheme.typography.headlineSmall,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        Column(horizontalAlignment = Alignment.End) {
-                                            Text(
-                                                text = "vs. periodo",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            Spacer(Modifier.height(2.dp))
-                                            Text(
-                                                text = trendPctLabel,
-                                                style = MaterialTheme.typography.titleLarge,
-                                                fontWeight = FontWeight.Bold,
-                                                color = trendDeltaColor
-                                            )
-                                        }
-                                    }
-                                    Spacer(Modifier.height(14.dp))
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Surface(
-                                            color = financeColors.incomeContainer,
-                                            shape = RoundedCornerShape(12.dp),
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                                Text(
-                                                    text = "Disponible",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = financeColors.onIncomeContainer
-                                                )
-                                                Text(
-                                                    text = summary.availableLiquidInBase.format(),
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = financeColors.onIncomeContainer,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                        Surface(
-                                            color = financeColors.expenseContainer,
-                                            shape = RoundedCornerShape(12.dp),
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                                Text(
-                                                    text = "Deuda",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = financeColors.onExpenseContainer
-                                                )
-                                                Text(
-                                                    text = summary.creditCardDebtInBase.format(),
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = financeColors.onExpenseContainer,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        DashboardWidgetId.BANKS_GRID -> {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Mis Cuentas",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.surfaceVariant,
-                                        modifier = Modifier
-                                            .size(30.dp)
-                                            .clip(CircleShape)
-                                            .clickable { onNavigateToAccounts() }
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                                contentDescription = "Ver todas las cuentas",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                    }
-                                }
-
-                                // 3-column solid vibrant tiles + trailing "+ Agregar" button
-                                val gridItems: List<InstitutionBalanceGroup?> =
-                                    summary.institutionGroups + listOf(null)
-                                val rows = gridItems.chunked(3)
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    rows.forEach { rowItems ->
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            rowItems.forEach { group ->
-                                                if (group != null) {
-                                                    val brandColor = Color(group.accentColorHex)
-                                                    val onBrand = if (brandColor.luminance() > 0.52f) {
-                                                        Color(0xFF111418)
-                                                    } else {
-                                                        Color.White
-                                                    }
-                                                    Surface(
-                                                        color = brandColor,
-                                                        shape = RoundedCornerShape(12.dp),
-                                                        modifier = Modifier
-                                                            .weight(1f)
-                                                            .height(64.dp)
-                                                            .clickable { onNavigateToAccountGroup(group.groupKey) }
-                                                    ) {
-                                                        Column(
-                                                            modifier = Modifier
-                                                                .fillMaxSize()
-                                                                .padding(horizontal = 9.dp, vertical = 8.dp),
-                                                            verticalArrangement = Arrangement.SpaceBetween
-                                                        ) {
-                                                            Row(
-                                                                verticalAlignment = Alignment.CenterVertically,
-                                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                                            ) {
-                                                                Icon(
-                                                                    imageVector = Icons.Default.AccountBalance,
-                                                                    contentDescription = null,
-                                                                    tint = onBrand.copy(alpha = 0.85f),
-                                                                    modifier = Modifier.size(13.dp)
-                                                                )
-                                                                Text(
-                                                                    text = group.groupTitle,
-                                                                    style = MaterialTheme.typography.labelSmall,
-                                                                    fontWeight = FontWeight.Medium,
-                                                                    color = onBrand.copy(alpha = 0.92f),
-                                                                    maxLines = 1,
-                                                                    modifier = Modifier
-                                                                        .weight(1f)
-                                                                        .basicMarquee(
-                                                                            iterations = Int.MAX_VALUE,
-                                                                            initialDelayMillis = 3500,
-                                                                            repeatDelayMillis = 3500
-                                                                        )
-                                                                )
-                                                            }
-                                                            Text(
-                                                                text = group.totalInBaseCurrency.format(),
-                                                                style = MaterialTheme.typography.labelMedium,
-                                                                fontWeight = FontWeight.Bold,
-                                                                color = onBrand,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                        }
-                                                    }
-                                                } else {
-                                                    Surface(
-                                                        color = Color.Transparent,
-                                                        shape = RoundedCornerShape(12.dp),
-                                                        border = BorderStroke(
-                                                            1.dp,
-                                                            MaterialTheme.colorScheme.outlineVariant
-                                                        ),
-                                                        modifier = Modifier
-                                                            .weight(1f)
-                                                            .height(64.dp)
-                                                            .clickable { onOpenAddBank() }
-                                                    ) {
-                                                        Row(
-                                                            modifier = Modifier
-                                                                .fillMaxSize()
-                                                                .padding(horizontal = 10.dp),
-                                                            verticalAlignment = Alignment.CenterVertically,
-                                                            horizontalArrangement = Arrangement.SpaceBetween
-                                                        ) {
-                                                            Text(
-                                                                text = "Agregar\ncuenta",
-                                                                style = MaterialTheme.typography.labelSmall,
-                                                                fontWeight = FontWeight.SemiBold,
-                                                                color = MaterialTheme.colorScheme.primary,
-                                                                lineHeight = 14.sp
-                                                            )
-                                                            Icon(
-                                                                imageVector = Icons.Default.Add,
-                                                                contentDescription = "Agregar cuenta",
-                                                                tint = MaterialTheme.colorScheme.primary,
-                                                                modifier = Modifier.size(18.dp)
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            repeat(3 - rowItems.size) {
-                                                Spacer(Modifier.weight(1f))
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // Quick-action horizontal pill bar (Historial, Aportes, Base Currency)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    AssistChip(
-                                        onClick = onNavigateToTransactions,
-                                        shape = RoundedCornerShape(20.dp),
-                                        leadingIcon = {
-                                            Icon(
-                                                Icons.AutoMirrored.Filled.ReceiptLong,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        },
-                                        label = { Text("Historial") }
-                                    )
-                                    AssistChip(
-                                        onClick = onOpenAutoContributions,
-                                        shape = RoundedCornerShape(20.dp),
-                                        leadingIcon = {
-                                            Icon(
-                                                Icons.Default.Autorenew,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.tertiary,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        },
-                                        label = { Text("Aportes") }
-                                    )
-                                    Box {
-                                        AssistChip(
-                                            onClick = { showCurrencyMenu = true },
-                                            shape = RoundedCornerShape(20.dp),
-                                            leadingIcon = {
-                                                Icon(
-                                                    Icons.Default.CurrencyExchange,
-                                                    contentDescription = "Cambiar moneda base",
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            },
-                                            trailingIcon = {
-                                                Icon(
-                                                    Icons.Default.KeyboardArrowDown,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            },
-                                            label = {
-                                                Text(
-                                                    text = "Base: ${state.baseCurrency.name}",
-                                                    fontWeight = FontWeight.SemiBold
-                                                )
-                                            }
-                                        )
-                                        DropdownMenu(
-                                            expanded = showCurrencyMenu,
-                                            onDismissRequest = { showCurrencyMenu = false }
-                                        ) {
-                                            CurrencyCode.entries.forEach { currency ->
-                                                DropdownMenuItem(
-                                                    text = {
-                                                        Text("${currency.name} — ${currency.displayNameEs} (${currency.symbol})")
-                                                    },
-                                                    onClick = {
-                                                        showCurrencyMenu = false
-                                                        onAction(WalletAction.ChangeBaseCurrency(currency))
-                                                    }
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        DashboardWidgetId.BALANCE_HERO,
+                        DashboardWidgetId.BANKS_GRID -> Unit
 
                         DashboardWidgetId.AUTO_CONTRIBUTIONS -> {
                             Card(
@@ -704,6 +727,7 @@ fun DashboardScreen(
                                 colors = cardColors,
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .clip(WalletCardShape)
                                     .clickable { onNavigateToAccounts() }
                             ) {
                                 Column(
@@ -1333,6 +1357,7 @@ private fun NotificationAlertsCenterSheet(
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
                             .clickable { onNavigateToInbox() }
                     ) {
                         Row(
@@ -1404,6 +1429,7 @@ private fun CompactDashboardTransactionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1708,6 +1734,7 @@ fun TransactionRowCard(
         modifier = Modifier
             .fillMaxWidth()
             .animateContentSize(tween(200, easing = FastOutSlowInEasing))
+            .clip(WalletCardShape)
             .then(interactionModifier)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {

@@ -421,6 +421,7 @@ private fun SettingsMenuRowCard(
         border = walletCardBorder(),
         modifier = Modifier
             .fillMaxWidth()
+            .clip(WalletCardShape)
             .clickable(onClick = onClick)
     ) {
         Row(
@@ -609,6 +610,7 @@ private fun MonitoredAppsSubScreen(
                     border = walletCardBorder(),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clip(WalletCardShape)
                         .clickable { toggleApp(!appRow.isEnabled) }
                 ) {
                     Row(
@@ -827,6 +829,7 @@ private fun GoogleWalletLinkSubScreen(
                 border = walletCardBorder(),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clip(WalletCardShape)
                     .clickable { onAction(WalletAction.SetGoogleWalletLinkedAccount(null)) }
             ) {
                 Row(
@@ -874,6 +877,7 @@ private fun GoogleWalletLinkSubScreen(
                 border = walletCardBorder(),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clip(WalletCardShape)
                     .clickable { onAction(WalletAction.SetGoogleWalletLinkedAccount(acct.id)) }
             ) {
                 Row(
@@ -993,6 +997,7 @@ private fun CategoriesSubScreen(
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
                                 .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
                                 .clickable { selectedType = t }
                         ) {
                             Box(
@@ -1045,6 +1050,7 @@ private fun CategoriesSubScreen(
                     items = activeList,
                     key = { it.id },
                     spacing = 10.dp,
+                    dragHandleWidth = 48.dp,
                     onDraggingStateChange = { isDraggingCategory = it },
                     onReorder = { reorderedActive ->
                         val otherIds = state.categories

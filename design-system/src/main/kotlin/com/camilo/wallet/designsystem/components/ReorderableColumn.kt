@@ -5,7 +5,11 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
@@ -35,8 +40,10 @@ import androidx.compose.ui.zIndex
 import kotlinx.coroutines.launch
 
 /**
- * Fluid Long-Press + Drag reorderable vertical container:
+ * Fluid reorderable vertical container:
  * - Stationary parent-level pointerInput so swapping items NEVER cancels the active gesture.
+ * - Supports BOTH immediate drag when touching the left drag-handle zone ([dragHandleWidth])
+ *   AND long-press + drag anywhere else on the card body.
  * - Notifies [onDraggingStateChange] so parent LazyColumn / verticalScroll locks scrolling during drag.
  * - Uses spring displacement animations so neighboring cards glide smoothly into their new slots.
  */
@@ -47,12 +54,14 @@ fun <T> ReorderableColumn(
     onReorder: (List<T>) -> Unit,
     modifier: Modifier = Modifier,
     spacing: Dp = 12.dp,
+    dragHandleWidth: Dp = 0.dp,
     onDraggingStateChange: (Boolean) -> Unit = {},
     itemContent: @Composable (item: T, isDragging: Boolean, index: Int, totalCount: Int) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val spacingPx = with(density) { spacing.toPx() }
+    val dragHandleWidthPx = with(density) { dragHandleWidth.toPx() }
     val scope = rememberCoroutineScope()
 
     val currentOnReorder by rememberUpdatedState(onReorder)
@@ -72,144 +81,166 @@ fun <T> ReorderableColumn(
         }
     }
 
+    fun applyDragDelta(activeKey: Any, deltaY: Float) {
+        dragOffsetY += deltaY
+
+        var currentIdx = localList.indexOfFirst { key(it) == activeKey }
+        if (currentIdx < 0) return
+
+        val draggedHeight = (itemHeightsPx[activeKey] ?: 140).toFloat()
+
+        // Check swap downward (can cross one or multiple items smoothly)
+        while (dragOffsetY > 0f && currentIdx < localList.lastIndex) {
+            val nextItem = localList[currentIdx + 1]
+            val nextKey = key(nextItem)
+            val nextHeight = (itemHeightsPx[nextKey] ?: 140).toFloat()
+            val stepPx = nextHeight + spacingPx
+            val threshold = (nextHeight * 0.5f) + (spacingPx * 0.5f)
+
+            if (dragOffsetY > threshold) {
+                val mutable = localList.toMutableList()
+                val moved = mutable.removeAt(currentIdx)
+                mutable.add(currentIdx + 1, moved)
+                localList = mutable
+                currentIdx += 1
+                dragOffsetY -= stepPx
+
+                val neighborShift = draggedHeight + spacingPx
+                val anim = displacementAnims.getOrPut(nextKey) {
+                    Animatable(0f, Float.VectorConverter)
+                }
+                scope.launch {
+                    anim.snapTo(neighborShift)
+                    anim.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
+                    )
+                }
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            } else {
+                break
+            }
+        }
+
+        // Check swap upward
+        while (dragOffsetY < 0f && currentIdx > 0) {
+            val prevItem = localList[currentIdx - 1]
+            val prevKey = key(prevItem)
+            val prevHeight = (itemHeightsPx[prevKey] ?: 140).toFloat()
+            val stepPx = prevHeight + spacingPx
+            val threshold = (prevHeight * 0.5f) + (spacingPx * 0.5f)
+
+            if (-dragOffsetY > threshold) {
+                val mutable = localList.toMutableList()
+                val moved = mutable.removeAt(currentIdx)
+                mutable.add(currentIdx - 1, moved)
+                localList = mutable
+                currentIdx -= 1
+                dragOffsetY += stepPx
+
+                val neighborShift = -(draggedHeight + spacingPx)
+                val anim = displacementAnims.getOrPut(prevKey) {
+                    Animatable(0f, Float.VectorConverter)
+                }
+                scope.launch {
+                    anim.snapTo(neighborShift)
+                    anim.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
+                    )
+                }
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            } else {
+                break
+            }
+        }
+    }
+
+    fun finishActiveDrag() {
+        val activeKey = draggingKey ?: return
+        val residual = dragOffsetY
+        val finalOrder = localList
+        draggingKey = null
+        dragOffsetY = 0f
+        currentOnDraggingChange(false)
+
+        val anim = displacementAnims.getOrPut(activeKey) {
+            Animatable(0f, Float.VectorConverter)
+        }
+        scope.launch {
+            anim.snapTo(residual)
+            anim.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMedium
+                )
+            )
+        }
+        currentOnReorder(finalOrder)
+    }
+
+    fun cancelActiveDrag() {
+        draggingKey = null
+        dragOffsetY = 0f
+        currentOnDraggingChange(false)
+        localList = items
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .pointerInput(spacingPx) {
-                detectDragGesturesAfterLongPress(
-                    onDragStart = { startOffset ->
-                        val hitItem = localList.firstOrNull { candidate ->
-                            val k = key(candidate)
-                            val top = itemTopsPx[k] ?: return@firstOrNull false
-                            val h = itemHeightsPx[k] ?: return@firstOrNull false
-                            startOffset.y in (top - 8f)..(top + h + 8f)
+            .pointerInput(spacingPx, dragHandleWidthPx) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val hitItem = localList.firstOrNull { candidate ->
+                        val k = key(candidate)
+                        val top = itemTopsPx[k] ?: return@firstOrNull false
+                        val h = itemHeightsPx[k] ?: return@firstOrNull false
+                        down.position.y in (top - 8f)..(top + h + 8f)
+                    } ?: return@awaitEachGesture
+
+                    val isOnHandle = dragHandleWidthPx > 0f && down.position.x <= dragHandleWidthPx
+                    val dragStart = if (isOnHandle) {
+                        var initialOverSlop = 0f
+                        val startChange = awaitVerticalTouchSlopOrCancellation(down.id) { change, overSlop ->
+                            change.consume()
+                            initialOverSlop = overSlop
                         }
-                        if (hitItem != null) {
-                            val k = key(hitItem)
-                            draggingKey = k
-                            dragOffsetY = 0f
-                            currentOnDraggingChange(true)
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        }
-                    },
-                    onDragEnd = {
-                        val activeKey = draggingKey
-                        if (activeKey != null) {
-                            val residual = dragOffsetY
-                            val finalOrder = localList
-                            draggingKey = null
-                            dragOffsetY = 0f
-                            currentOnDraggingChange(false)
+                        if (startChange != null) startChange to initialOverSlop else null
+                    } else {
+                        val longPress = awaitLongPressOrCancellation(down.id)
+                        if (longPress != null) longPress to 0f else null
+                    } ?: return@awaitEachGesture
 
-                            // Smoothly spring the released item from its finger offset into its slot
-                            val anim = displacementAnims.getOrPut(activeKey) {
-                                Animatable(0f, Float.VectorConverter)
-                            }
-                            scope.launch {
-                                anim.snapTo(residual)
-                                anim.animateTo(
-                                    targetValue = 0f,
-                                    animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = Spring.StiffnessMedium
-                                    )
-                                )
-                            }
-                            currentOnReorder(finalOrder)
-                        }
-                    },
-                    onDragCancel = {
-                        draggingKey = null
-                        dragOffsetY = 0f
-                        currentOnDraggingChange(false)
-                        localList = items
-                    },
-                    onDrag = { change, dragAmount ->
-                        val activeKey = draggingKey ?: return@detectDragGesturesAfterLongPress
-                        change.consume()
-                        dragOffsetY += dragAmount.y
+                    val (startChange, initialOverSlop) = dragStart
+                    val activeKey = key(hitItem)
+                    draggingKey = activeKey
+                    dragOffsetY = 0f
+                    currentOnDraggingChange(true)
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
 
-                        var currentIdx = localList.indexOfFirst { key(it) == activeKey }
-                        if (currentIdx < 0) return@detectDragGesturesAfterLongPress
-
-                        val draggedHeight = (itemHeightsPx[activeKey] ?: 140).toFloat()
-
-                        // Check swap downward (can cross one or multiple items smoothly)
-                        while (dragOffsetY > 0f && currentIdx < localList.lastIndex) {
-                            val nextItem = localList[currentIdx + 1]
-                            val nextKey = key(nextItem)
-                            val nextHeight = (itemHeightsPx[nextKey] ?: 140).toFloat()
-                            val stepPx = nextHeight + spacingPx
-                            // Swap as soon as dragged item overlaps past half of the neighbor's height
-                            val threshold = (nextHeight * 0.5f) + (spacingPx * 0.5f)
-
-                            if (dragOffsetY > threshold) {
-                                val mutable = localList.toMutableList()
-                                val moved = mutable.removeAt(currentIdx)
-                                mutable.add(currentIdx + 1, moved)
-                                localList = mutable
-                                currentIdx += 1
-                                dragOffsetY -= stepPx
-
-                                // Glide displaced neighbor smoothly upward from +stepPx -> 0f
-                                val neighborShift = draggedHeight + spacingPx
-                                val anim = displacementAnims.getOrPut(nextKey) {
-                                    Animatable(0f, Float.VectorConverter)
-                                }
-                                scope.launch {
-                                    anim.snapTo(neighborShift)
-                                    anim.animateTo(
-                                        targetValue = 0f,
-                                        animationSpec = spring(
-                                            dampingRatio = Spring.DampingRatioNoBouncy,
-                                            stiffness = Spring.StiffnessMediumLow
-                                        )
-                                    )
-                                }
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            } else {
-                                break
-                            }
-                        }
-
-                        // Check swap upward
-                        while (dragOffsetY < 0f && currentIdx > 0) {
-                            val prevItem = localList[currentIdx - 1]
-                            val prevKey = key(prevItem)
-                            val prevHeight = (itemHeightsPx[prevKey] ?: 140).toFloat()
-                            val stepPx = prevHeight + spacingPx
-                            val threshold = (prevHeight * 0.5f) + (spacingPx * 0.5f)
-
-                            if (-dragOffsetY > threshold) {
-                                val mutable = localList.toMutableList()
-                                val moved = mutable.removeAt(currentIdx)
-                                mutable.add(currentIdx - 1, moved)
-                                localList = mutable
-                                currentIdx -= 1
-                                dragOffsetY += stepPx
-
-                                // Glide displaced neighbor smoothly downward from -stepPx -> 0f
-                                val neighborShift = -(draggedHeight + spacingPx)
-                                val anim = displacementAnims.getOrPut(prevKey) {
-                                    Animatable(0f, Float.VectorConverter)
-                                }
-                                scope.launch {
-                                    anim.snapTo(neighborShift)
-                                    anim.animateTo(
-                                        targetValue = 0f,
-                                        animationSpec = spring(
-                                            dampingRatio = Spring.DampingRatioNoBouncy,
-                                            stiffness = Spring.StiffnessMediumLow
-                                        )
-                                    )
-                                }
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            } else {
-                                break
-                            }
-                        }
+                    if (initialOverSlop != 0f) {
+                        applyDragDelta(activeKey, initialOverSlop)
                     }
-                )
+
+                    val completed = verticalDrag(startChange.id) { change ->
+                        val dy = change.positionChange().y
+                        change.consume()
+                        applyDragDelta(activeKey, dy)
+                    }
+                    if (completed) {
+                        finishActiveDrag()
+                    } else {
+                        cancelActiveDrag()
+                    }
+                }
             },
         verticalArrangement = Arrangement.spacedBy(spacing)
     ) {

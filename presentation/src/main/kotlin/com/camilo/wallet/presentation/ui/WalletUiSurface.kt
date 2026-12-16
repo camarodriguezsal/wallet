@@ -37,7 +37,8 @@ fun WalletSearchPillBar(
     query: String,
     onQueryChange: (String) -> Unit,
     placeholder: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onClose: (() -> Unit)? = null
 ) {
     TextField(
         value = query,
@@ -55,12 +56,20 @@ fun WalletSearchPillBar(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
         },
-        trailingIcon = if (query.isNotEmpty()) {
+        trailingIcon = if (query.isNotEmpty() || onClose != null) {
             {
-                IconButton(onClick = { onQueryChange("") }) {
+                IconButton(
+                    onClick = {
+                        if (query.isNotEmpty()) {
+                            onQueryChange("")
+                        } else {
+                            onClose?.invoke()
+                        }
+                    }
+                ) {
                     Icon(
                         imageVector = Icons.Default.Close,
-                        contentDescription = "Limpiar búsqueda",
+                        contentDescription = if (query.isNotEmpty()) "Limpiar búsqueda" else "Cerrar búsqueda",
                         modifier = Modifier.size(18.dp)
                     )
                 }

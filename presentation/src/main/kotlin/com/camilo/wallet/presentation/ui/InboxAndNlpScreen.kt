@@ -73,6 +73,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -246,6 +247,7 @@ fun InboxAndNlpScreen(
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
                                 .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
                                 .clickable {
                                     activeTab = tab
                                     if (tab != NlpSectionTab.NOTIFICATION_BANK) {
@@ -842,6 +844,7 @@ private fun NotificationAuditCard(
         modifier = Modifier
             .fillMaxWidth()
             .animateContentSize(tween(200, easing = FastOutSlowInEasing))
+            .clip(WalletCardShape)
             .combinedClickable(
                 onClick = {
                     if (isSelectionMode) onToggleSelect() else copyNotificationText()

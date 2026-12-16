@@ -89,6 +89,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -139,13 +141,26 @@ fun TransactionsScreen(
     val financeColors = LocalFinanceColors.current
     val haptic = LocalHapticFeedback.current
     var query by rememberSaveable { mutableStateOf("") }
+    var isSearchExpanded by rememberSaveable { mutableStateOf(false) }
+    val searchFocusRequester = remember { FocusRequester() }
     var filterMode by rememberSaveable { mutableStateOf(TxFilterMode.ALL) }
     var selectedTxIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showBulkDeleteConfirm by remember { mutableStateOf(false) }
     val isSelectionMode = selectedTxIds.isNotEmpty()
 
-    BackHandler(enabled = isSelectionMode) {
-        selectedTxIds = emptySet()
+    LaunchedEffect(isSearchExpanded) {
+        if (isSearchExpanded) {
+            runCatching { searchFocusRequester.requestFocus() }
+        }
+    }
+
+    BackHandler(enabled = isSelectionMode || isSearchExpanded) {
+        if (isSelectionMode) {
+            selectedTxIds = emptySet()
+        } else {
+            query = ""
+            isSearchExpanded = false
+        }
     }
 
     val filteredTransactions by remember(state.allTransactions, query, filterMode) {
@@ -287,27 +302,60 @@ fun TransactionsScreen(
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.Bottom
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "Historial",
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "${filteredTransactions.size} movs",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Row(
+                                verticalAlignment = Alignment.Bottom,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Historial",
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "${filteredTransactions.size} movs",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(bottom = 3.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (isSearchExpanded) {
+                                        query = ""
+                                        isSearchExpanded = false
+                                    } else {
+                                        isSearchExpanded = true
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = if (isSearchExpanded) Icons.Default.Close else Icons.Default.Search,
+                                    contentDescription = if (isSearchExpanded) "Cerrar búsqueda" else "Buscar en historial",
+                                    tint = if (isSearchExpanded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                         }
                     }
                 }
 
-                WalletSearchPillBar(
-                    query = query,
-                    onQueryChange = { query = it },
-                    placeholder = "Buscar comercio, nota o moneda..."
-                )
+                AnimatedVisibility(
+                    visible = isSearchExpanded && !isSelectionMode,
+                    enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+                    exit = shrinkVertically(tween(160, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
+                ) {
+                    WalletSearchPillBar(
+                        query = query,
+                        onQueryChange = { query = it },
+                        placeholder = "Buscar comercio, nota o moneda...",
+                        onClose = {
+                            query = ""
+                            isSearchExpanded = false
+                        },
+                        modifier = Modifier.focusRequester(searchFocusRequester)
+                    )
+                }
 
                 Row(
                     modifier = Modifier
@@ -653,6 +701,7 @@ fun AddMultiCurrencyTransactionDialog(
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
                                 .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
                                 .clickable { type = t }
                         ) {
                             Box(
@@ -699,7 +748,9 @@ fun AddMultiCurrencyTransactionDialog(
                                 color = MaterialTheme.colorScheme.surface,
                                 shape = RoundedCornerShape(10.dp),
                                 shadowElevation = 1.dp,
-                                modifier = Modifier.clickable { currencyMenuOpen = true }
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { currencyMenuOpen = true }
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -944,6 +995,7 @@ fun AddMultiCurrencyTransactionDialog(
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
                     .clickable { showAdvancedDateTime = !showAdvancedDateTime }
             ) {
                 Row(
@@ -1251,6 +1303,7 @@ private fun HierarchicalAccountSelector(
                             if (isGroupSelected) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp))
                             else Modifier
                         )
+                        .clip(RoundedCornerShape(12.dp))
                         .clickable {
                             if (!isGroupSelected) {
                                 onSelect(defaultAcct)
@@ -1366,6 +1419,7 @@ private fun AccountHorizontalSelector(
                         if (selected) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp))
                         else Modifier
                     )
+                    .clip(RoundedCornerShape(12.dp))
                     .clickable { onSelect(acct) }
             ) {
                 Row(
